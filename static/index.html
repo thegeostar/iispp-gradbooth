@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IISPP GradBooth</title>
+  <link rel="icon" type="image/png" href="./iispp-logo.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./iispp-logo.png" alt="IISPP" class="brand-logo" />
+      <div class="brand-text">
+        <h1>GradBooth</h1>
+        <p id="header-ceremony-title" class="brand-sub">IISPP Graduation Ceremony 2026</p>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Primary">
+      <button class="nav-tab active" data-tab="capture">Booth</button>
+      <button class="nav-tab" data-tab="sessions">
+        Sessions <span id="badge-session-count" class="count-meta">0</span>
+      </button>
+      <button class="nav-tab" data-tab="roster">Roster</button>
+    </nav>
+
+    <div class="header-actions">
+      <button id="btn-sync-now" class="status-btn hidden" title="Sync photos &amp; sessions across team laptops">
+        <span id="dot-sync" class="status-dot warn"></span>
+        <span id="label-sync">Team Sync</span>
+      </button>
+      <button id="btn-refresh-devices" class="status-btn" title="Refresh camera connection">
+        <span id="dot-camera" class="status-dot warn"></span>
+        <span id="label-camera">Checking camera</span>
+      </button>
+      <button id="btn-drive-status" class="status-btn" title="Google Drive connection">
+        <span id="dot-drive" class="status-dot warn"></span>
+        <span id="label-drive">Connect Google Drive</span>
+      </button>
+      <button id="btn-open-settings" class="btn btn-secondary btn-sm">Settings</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: BOOTH -->
+    <section id="tab-capture" class="tab-panel active">
+      <div class="booth-shell">
+        <!-- Session Cluster Bar -->
+        <div class="session-bar">
+          <div class="session-bar-left">
+            <span id="session-badge" class="session-pill">Session #1</span>
+            <span id="session-shot-count" class="meta-text tabular">0 shots</span>
+            <button id="btn-toggle-tag-bar" class="text-btn">Tag senior</button>
+          </div>
+
+          <div class="step-switcher" role="tablist" aria-label="Booth step">
+            <button id="btn-step-shoot" class="step-btn active" type="button">1. Shoot</button>
+            <button id="btn-step-frame" class="step-btn" type="button">2. Frame &amp; QR</button>
+          </div>
+
+          <div class="session-bar-right">
+            <button id="btn-new-session" class="btn btn-secondary btn-sm" type="button">+ New session</button>
+          </div>
+        </div>
+
+        <!-- Optional collapsible senior tag row -->
+        <div id="quick-tag-bar" class="quick-tag-bar hidden">
+          <select id="roster-quick-select" aria-label="Pick from roster">
+            <option value="">Walk-up (untagged)</option>
+          </select>
+          <input id="input-student-name" type="text" placeholder="Senior name" />
+          <input id="input-student-id" type="text" placeholder="Student ID" />
+          <select id="input-department" aria-label="Department">
+            <option value="">Department</option>
+          </select>
+          <button id="btn-clear-graduate" class="btn btn-ghost btn-sm" type="button">Clear</button>
+        </div>
+
+        <!-- STEP 1: LIVE SHOOTING VIEW -->
+        <div id="booth-shoot-view" class="stage-card">
+          <div class="stage-box" id="stage-box">
+            <video id="webcam-video" autoplay playsinline muted class="hidden"></video>
+            <img id="canon-live-stream" alt="Canon live view" class="hidden" />
+            <canvas id="webcam-canvas" class="hidden"></canvas>
+            <img id="preview-image" alt="Captured shot preview" class="hidden" />
+
+            <div id="preview-empty" class="empty-stage">
+              <img src="./iispp-logo.png" alt="IISPP" class="empty-logo" />
+              <p class="empty-title">Ready for next session</p>
+              <p id="canon-hint-text" class="empty-hint">Connect Canon M50 or 77D over USB, or switch to Webcam / Watch folder / Drag &amp; drop</p>
+            </div>
+
+            <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
+              <div class="countdown-stack">
+                <span id="countdown-burst-label" class="countdown-sub hidden"></span>
+                <span id="countdown-number" class="countdown-number">3</span>
+              </div>
+            </div>
+
+            <div class="stage-top-left">
+              <button id="btn-fullscreen-stage" class="stage-chip" type="button" title="Toggle fullscreen stage">Fullscreen</button>
+            </div>
+
+            <div id="stage-view-toggles" class="stage-toggles hidden">
+              <button id="btn-view-live" class="stage-chip active" type="button">Live</button>
+              <button id="btn-view-original" class="stage-chip" type="button">Last shot</button>
+            </div>
+          </div>
+
+          <div class="action-dock">
+            <div class="dock-left">
+              <select id="select-source" class="control-select" aria-label="Camera source">
+                <option value="canon">Canon USB</option>
+                <option value="webcam">Webcam</option>
+                <option value="upload">Upload photo</option>
+              </select>
+              <select id="select-webcam-device" class="control-select control-select-sm hidden" aria-label="Select webcam"></select>
+              <button id="btn-toggle-tether" class="btn btn-secondary btn-sm" type="button" title="Auto-capture when pressing camera shutter">
+                Tether
+              </button>
+              <button id="btn-watch-folder" class="btn btn-secondary btn-sm" type="button" title="Watch a folder (e.g. Canon EOS Utility) so camera shutter shots appear automatically">
+                Watch folder
+              </button>
+              <input id="file-upload-input" type="file" accept="image/*" multiple hidden />
+            </div>
+
+            <div class="dock-center">
+              <button id="btn-countdown-cycle" class="btn btn-secondary btn-sm" type="button" title="Countdown timer">
+                3s
+              </button>
+              <select id="select-burst" class="control-select control-select-sm" aria-label="Shot mode">
+                <option value="1">1 shot</option>
+                <option value="4">Burst 4</option>
+                <option value="6">Burst 6</option>
+                <option value="8">Burst 8</option>
+              </select>
+              <button id="btn-capture" class="btn btn-primary btn-lg" type="button">
+                <span id="btn-capture-label">Take photo</span>
+                <kbd class="keycap keycap-on-primary">Space</kbd>
+              </button>
+            </div>
+
+            <div class="dock-right">
+              <button id="btn-goto-frame" class="btn btn-secondary" type="button" disabled>
+                Choose Frame &amp; QR &rarr;
+              </button>
+            </div>
+          </div>
+
+          <div class="booth-meta-row">
+            <div class="booth-meta-left">
+              <span id="preview-meta" class="meta-text">Live view</span>
+              <span id="webcam-error" class="meta-error hidden"></span>
+            </div>
+            <div class="booth-meta-right">
+              <span id="stats-summary-inline" class="meta-text tabular">0 sessions · 0 photos</span>
+            </div>
+          </div>
+
+          <div class="session-shots-wrap">
+            <div class="recent-header">
+              <span class="meta-text">This session's shots</span>
+              <span id="session-strip-hint" class="meta-text">Take 4 to 10 shots, then choose your favorites for the frame</span>
+            </div>
+            <div id="session-shots-strip" class="recent-strip"></div>
+          </div>
+        </div>
+
+        <!-- STEP 2: FRAME STUDIO & QR VIEW -->
+        <div id="booth-frame-view" class="studio-card hidden">
+          <div class="studio-layout">
+            <div class="studio-preview-col">
+              <div class="studio-preview-box">
+                <img id="collage-preview-img" alt="Frame preview" />
+                <div id="collage-preview-loading" class="preview-loading hidden">Rendering frame...</div>
+              </div>
+              <div class="studio-preview-actions">
+                <button id="btn-back-to-shoot" class="btn btn-secondary" type="button">&larr; Take more shots</button>
+                <button id="btn-generate-qr" class="btn btn-primary btn-lg" type="button">
+                  Finish &amp; Upload to Google Drive (QR)
+                </button>
+              </div>
+            </div>
+
+            <div class="studio-controls-col">
+              <div class="studio-section">
+                <div class="studio-section-head">
+                  <h3>1. Choose Frame Layout</h3>
+                  <span id="frame-slot-summary" class="meta-text tabular">0 / 6 selected</span>
+                </div>
+                <div id="frame-template-grid" class="template-grid"></div>
+              </div>
+
+              <div class="studio-section">
+                <div class="studio-section-head">
+                  <h3>2. Frame Style</h3>
+                </div>
+                <div id="frame-theme-row" class="theme-row"></div>
+              </div>
+
+              <div class="studio-section">
+                <div class="studio-section-head">
+                  <h3>3. Pick Photos for Slots</h3>
+                  <div class="btn-group">
+                    <button id="btn-autopick-photos" class="btn btn-ghost btn-sm" type="button">Auto-pick</button>
+                    <button id="btn-clear-selected" class="btn btn-ghost btn-sm" type="button">Clear</button>
+                  </div>
+                </div>
+                <div id="studio-photo-picker" class="picker-grid"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: SESSIONS (CLUSTERS) -->
+    <section id="tab-sessions" class="tab-panel">
+      <div class="card toolbar-card">
+        <div class="toolbar-left">
+          <input id="sessions-search" type="search" placeholder="Search sessions or senior name" />
+          <select id="sessions-department" class="toolbar-select" aria-label="Department">
+            <option value="">All departments</option>
+          </select>
+        </div>
+        <div class="toolbar-right">
+          <button id="btn-export-csv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
+          <button id="btn-export-zip" class="btn btn-primary btn-sm" type="button">Export ZIP</button>
+        </div>
+      </div>
+
+      <div id="sessions-grid" class="sessions-grid"></div>
+      <div id="sessions-empty" class="card empty-card hidden">
+        <p>No photo sessions yet. Start shooting in the Booth tab.</p>
+      </div>
+    </section>
+
+    <!-- TAB 3: ROSTER -->
+    <section id="tab-roster" class="tab-panel">
+      <div class="card">
+        <div class="section-header">
+          <h2>Graduate roster</h2>
+          <button id="btn-open-csv-modal" class="btn btn-secondary btn-sm" type="button">Import CSV</button>
+        </div>
+
+        <form id="form-add-graduate" class="inline-form">
+          <input id="new-grad-id" type="text" placeholder="Student ID" required />
+          <input id="new-grad-name" type="text" placeholder="Full name" required />
+          <select id="new-grad-department" required>
+            <option value="">Department</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm">Add</button>
+        </form>
+
+        <div class="field-row">
+          <input id="roster-search" type="search" placeholder="Filter roster" />
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Student ID</th>
+                <th>Name</th>
+                <th>Department</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="roster-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- QR Share Modal -->
+  <div id="modal-qr" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3 id="qr-modal-title">Scan QR to download photo</h3>
+          <p id="qr-modal-sub" class="meta-text">Point phone camera at the QR code</p>
+        </div>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-qr" type="button">Close</button>
+      </div>
+      <div class="modal-body qr-modal-grid">
+        <div class="qr-collage-box">
+          <img id="qr-collage-img" alt="Final framed photo" />
+        </div>
+        <div class="qr-code-panel">
+          <span id="qr-source-badge" class="qr-badge">Google Drive QR</span>
+          <div id="qr-svg-wrap" class="qr-svg-wrap">
+            <img id="qr-code-img" alt="Download QR code" />
+          </div>
+          <p id="qr-share-url-text" class="qr-url-text"></p>
+          <p id="qr-drive-note" class="meta-text qr-note hidden"></p>
+          <div class="qr-actions">
+            <button id="btn-qr-connect-drive" class="btn btn-primary btn-sm hidden" type="button">Connect Google Drive</button>
+            <button id="btn-reupload-drive" class="btn btn-primary btn-sm hidden" type="button">Upload to Drive &amp; Show QR</button>
+            <button id="btn-copy-share-url" class="btn btn-secondary btn-sm" type="button">Copy Drive link</button>
+            <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save PNG</a>
+          </div>
+          <button id="btn-qr-next-senior" class="btn btn-primary btn-lg qr-next-btn" type="button">
+            Next Senior (New Session)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3>Booth &amp; Google Drive settings</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-settings" type="button">Close</button>
+      </div>
+      <form id="form-settings" class="modal-body stack-form">
+        <div class="grid-2">
+          <div class="field-row">
+            <label for="set-ceremony-title">Ceremony title</label>
+            <input id="set-ceremony-title" type="text" required />
+          </div>
+          <div class="field-row">
+            <label for="set-ceremony-subtitle">Subtitle</label>
+            <input id="set-ceremony-subtitle" type="text" />
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="field-row">
+            <label for="set-countdown">Default countdown</label>
+            <select id="set-countdown">
+              <option value="0">Instant</option>
+              <option value="3">3 seconds</option>
+              <option value="5">5 seconds</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label for="set-default-template">Default frame layout</label>
+            <select id="set-default-template"></select>
+          </div>
+          <div class="field-row">
+            <label for="set-default-theme">Default frame style</label>
+            <select id="set-default-theme"></select>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="drive-settings-box">
+          <div class="section-header">
+            <h4>Google Drive Upload &amp; Team Photo Sync</h4>
+            <div class="btn-group">
+              <button id="btn-connect-drive" class="btn btn-primary btn-sm" type="button">Connect Google Drive</button>
+              <button id="btn-test-drive" class="btn btn-secondary btn-sm" type="button">Test connection</button>
+            </div>
+          </div>
+          <p class="meta-text">
+            Uploads each senior's finished framed photo into your <strong>gradbooth</strong> Google Drive folder (for 4G/5G QR) and privately syncs shots across your team's laptops.
+          </p>
+          <div id="drive-auth-banner" class="setup-guide hidden">
+            <p id="drive-auth-msg" class="meta-text"></p>
+            <a id="drive-auth-link" href="#" target="_blank" rel="noopener" class="btn btn-primary btn-sm hidden">Open Google Sign-In</a>
+          </div>
+          <div class="grid-2">
+            <div class="field-row">
+              <label for="set-drive-webapp-url">Google Apps Script Web App URL (required for website sync &amp; Drive QR)</label>
+              <input id="set-drive-webapp-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+            </div>
+            <div class="field-row">
+              <label for="set-drive-folder-id">Google Drive Folder ID ("gradbooth" folder)</label>
+              <input id="set-drive-folder-id" type="text" value="1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" placeholder="1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" />
+            </div>
+          </div>
+          <div class="grid-2" style="margin-top:8px;">
+            <div class="field-row">
+              <label for="set-team-passcode">Team passcode (optional — matches TEAM_PASSCODE in Apps Script)</label>
+              <input id="set-team-passcode" type="password" placeholder="Leave blank if no passcode" autocomplete="off" />
+            </div>
+            <div class="field-row" style="justify-content:flex-end;">
+              <label class="check-label">
+                <input id="set-team-sync-enabled" type="checkbox" checked />
+                <span>Sync photos &amp; sessions across team laptops</span>
+              </label>
+              <label class="check-label">
+                <input id="set-drive-upload-originals" type="checkbox" />
+                <span>Also upload individual shots into QR subfolder</span>
+              </label>
+            </div>
+          </div>
+          <div class="btn-group" style="margin-top:8px;">
+            <button id="btn-copy-apps-script" class="btn btn-secondary btn-sm" type="button">Copy Apps Script</button>
+            <button id="btn-copy-team-link" class="btn btn-secondary btn-sm" type="button">Copy Team Link</button>
+            <a href="https://drive.google.com/drive/folders/1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Open gradbooth folder</a>
+          </div>
+          <p id="drive-test-result" class="meta-text hidden"></p>
+
+          <details class="setup-guide">
+            <summary>Canon Camera Setup (Windows / macOS / Linux)</summary>
+            <div class="meta-text" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
+              <p><strong>1. Physical Shutter Auto-Import (Windows &amp; macOS):</strong> Open Canon EOS Utility (save shots to a computer folder), then click <strong>Watch folder</strong> in the Booth bar and pick that folder. Every shutter click imports automatically.</p>
+              <p><strong>2. Live View in Browser (Windows &amp; macOS):</strong> Install Canon EOS Webcam Utility, then choose <strong>Webcam</strong> in the Booth source selector.</p>
+              <p><strong>3. Local Canon USB Bridge (optional):</strong> If running <code>Start_Photo_Booth.command</code> / <code>.bat</code> / <code>python3 app.py</code> on this laptop, connect below:</p>
+              <div class="btn-group">
+                <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" style="flex:1;" />
+                <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check local bridge</button>
+              </div>
+              <span id="bridge-status-text" class="meta-text"></span>
+            </div>
+          </details>
+        </div>
+
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Save settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- CSV Import Modal -->
+  <div id="modal-csv" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Import roster CSV</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-csv" type="button">Close</button>
+      </div>
+      <form id="form-csv-import" class="modal-body stack-form">
+        <p class="meta-text">Columns: <code>student_id,full_name,department</code></p>
+        <input id="csv-file-picker" type="file" accept=".csv,text/csv" />
+        <textarea id="csv-paste-area" rows="8" placeholder="student_id,full_name,department&#10;IISPP-2026-001,Sokha Chan,International Relations"></textarea>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Import</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Team Passcode Unlock Modal -->
+  <div id="modal-team-lock" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Team Folder Locked</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-team-lock" type="button">Close</button>
+      </div>
+      <form id="form-team-lock" class="modal-body stack-form">
+        <p class="meta-text">Enter the team passcode to sync and view shared photos across team laptops.</p>
+        <div class="field-row">
+          <label for="input-team-lock-passcode">Team passcode</label>
+          <input id="input-team-lock-passcode" type="password" placeholder="Enter passcode" required autocomplete="off" />
+        </div>
+        <label class="check-label">
+          <input id="check-remember-passcode" type="checkbox" checked />
+          <span>Remember passcode on this laptop</span>
+        </label>
+        <p id="team-lock-error" class="meta-error hidden"></p>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">Unlock &amp; Sync</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="./qrcode.js"></script>
+  <script src="./standalone.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -15,13 +15,9 @@
       countdown_seconds: 3,
       frame_template: "grid_6",
       frame_theme: "iispp_ivory",
-      drive_webapp_url: "",
-      drive_folder_id: "",
-      drive_upload_originals: false,
-      team_passcode: "",
-      team_sync_enabled: true,
+      share_include_originals: true,
+      cloud_sync_url: "",
     },
-    drive: { configured: false, lan_base_url: "" },
     camera: { cameras: [] },
     sessions: [],
     activeSession: null,
@@ -39,13 +35,14 @@
     initialViewSet: false,
     tetherPollId: null,
     statusPollId: null,
+    syncPollId: null,
+    lastSessionsSig: "",
     capturing: false,
     burstRunning: false,
     burstAbort: false,
     qrSession: null,
     eventSource: null,
     shutterFlashTimer: null,
-    drivePollId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -79,8 +76,36 @@
     setTimeout(() => toast.remove(), 3400);
   }
 
+  function showLoginGate(message = "") {
+    stopCanonLive();
+    stopWebcam();
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
+    if (state.syncPollId) {
+      clearInterval(state.syncPollId);
+      state.syncPollId = null;
+    }
+    $("app-shell")?.classList.add("hidden");
+    $("team-login-screen")?.classList.remove("hidden");
+    const errEl = $("login-error");
+    if (errEl) {
+      errEl.textContent = message;
+      errEl.classList.toggle("hidden", !message);
+    }
+    $("login-password")?.focus();
+  }
+
   async function api(url, options = {}) {
-    return window.GradBoothRuntime.request(url, options);
+    try {
+      return await window.GradBoothRuntime.request(url, options);
+    } catch (err) {
+      if (err.authRequired && !url.includes("/api/auth/")) {
+        showLoginGate("Session locked. Enter the team password.");
+      }
+      throw err;
+    }
   }
 
   function formatTime(isoStr) {
@@ -208,12 +233,18 @@
   // ------------------------------------------------------------------
   // Status, Devices, Settings
   // ------------------------------------------------------------------
+  function setSyncBadge(text, dotClass = "ok") {
+    const dot = $("dot-sync");
+    const label = $("label-sync");
+    if (dot) dot.className = `status-dot ${dotClass}`;
+    if (label) label.textContent = text;
+  }
+
   async function loadStatus() {
     try {
       const data = await api("/api/status");
       state.camera = data.camera || {};
       state.settings = { ...state.settings, ...(data.settings || {}) };
-      state.drive = data.drive || { configured: false, lan_base_url: "" };
       if (Array.isArray(data.departments) && data.departments.length > 0) {
         state.departments = data.departments;
       }
@@ -223,120 +254,14 @@
       if (Array.isArray(data.frame_themes)) {
         state.frameThemes = data.frame_themes;
       }
+      $("db-warning-banner")?.classList.toggle("hidden", data.db_configured !== false);
       populateDepartmentSelects();
       populateSettingsFrameSelects();
       renderDeviceStatus();
-      renderDriveBadge();
       renderStats(data.stats);
       syncSettingsControls();
     } catch (err) {
-      showToast(err.message, "error");
-    }
-  }
-
-  function renderDriveBadge() {
-    const dot = $("dot-drive");
-    const label = $("label-drive");
-    const connectBtn = $("btn-connect-drive");
-    const isStatic = window.GradBoothRuntime.mode === "static";
-    if (connectBtn) connectBtn.classList.toggle("hidden", isStatic);
-
-    if (state.drive.connected || state.drive.configured) {
-      dot.className = "status-dot ok";
-      label.textContent = "Google Drive Ready";
-      if (connectBtn) connectBtn.textContent = "Reconnect Google Drive";
-    } else {
-      dot.className = "status-dot warn";
-      label.textContent = "Connect Google Drive";
-      if (connectBtn) connectBtn.textContent = "Connect Google Drive";
-    }
-    renderSyncBadge({
-      state: window.GradBoothRuntime.syncState,
-      message: window.GradBoothRuntime.syncMessage,
-    });
-  }
-
-  function renderSyncBadge({ state: syncState, message }) {
-    const btn = $("btn-sync-now");
-    const dot = $("dot-sync");
-    const label = $("label-sync");
-    if (!btn || !dot || !label) return;
-    const hasUrl = Boolean(String(state.settings.drive_webapp_url || "").trim());
-    const show = window.GradBoothRuntime.mode === "static" && hasUrl && state.settings.team_sync_enabled !== false;
-    btn.classList.toggle("hidden", !show);
-    if (!show) return;
-
-    if (syncState === "synced") {
-      dot.className = "status-dot ok";
-      label.textContent = "Team Synced";
-    } else if (syncState === "locked") {
-      dot.className = "status-dot err";
-      label.textContent = "Team Locked";
-    } else if (syncState === "error") {
-      dot.className = "status-dot err";
-      label.textContent = "Sync Retry";
-    } else if (syncState === "syncing") {
-      dot.className = "status-dot warn";
-      label.textContent = "Syncing...";
-    } else {
-      dot.className = "status-dot warn";
-      label.textContent = "Team Sync";
-    }
-    btn.title = message || "Sync photos & sessions across team laptops";
-  }
-
-  async function startGoogleDriveConnect() {
-    const banner = $("drive-auth-banner");
-    const msg = $("drive-auth-msg");
-    const link = $("drive-auth-link");
-    if (banner) banner.classList.remove("hidden");
-    if (msg) msg.textContent = "Opening Google Sign-In in your browser...";
-    if (link) link.classList.add("hidden");
-
-    try {
-      const res = await api("/api/drive/connect", {
-        method: "POST",
-        body: JSON.stringify({
-          drive_folder_id: $("set-drive-folder-id")?.value.trim() || state.settings.drive_folder_id || "",
-        }),
-      });
-      if (res.connected) {
-        await loadStatus();
-        if (msg) msg.textContent = "Connected to Google Drive!";
-        showToast("Google Drive connected!");
-        return;
-      }
-      if (res.auth_url) {
-        if (link) {
-          link.href = res.auth_url;
-          link.classList.remove("hidden");
-        }
-        if (msg) msg.textContent = "Finish signing in with your Google account in the browser window. Waiting for confirmation...";
-      }
-      if (state.drivePollId) clearInterval(state.drivePollId);
-      state.drivePollId = setInterval(async () => {
-        try {
-          const st = await api("/api/drive/status");
-          state.drive = st;
-          renderDriveBadge();
-          if (st.connected) {
-            clearInterval(state.drivePollId);
-            state.drivePollId = null;
-            if (msg) msg.textContent = "Connected to Google Drive (gradbooth folder ready)!";
-            if (link) link.classList.add("hidden");
-            showToast("Google Drive connected! Ready for QR uploads.");
-          } else if (!st.authorizing && st.auth_error) {
-            clearInterval(state.drivePollId);
-            state.drivePollId = null;
-            if (msg) msg.textContent = `Sign-in failed: ${st.auth_error}`;
-          }
-        } catch {
-          // ignore transient poll errors
-        }
-      }, 1500);
-    } catch (err) {
-      if (msg) msg.textContent = `Could not start sign-in: ${err.message}`;
-      showToast(err.message, "error");
+      if (!err.authRequired) showToast(err.message, "error");
     }
   }
 
@@ -346,7 +271,7 @@
     const dot = $("dot-camera");
     const label = $("label-camera");
     const rt = window.GradBoothRuntime;
-    const hasCanonSupport = rt.mode === "server" || rt.bridgeConnected;
+    const hasCanonSupport = rt.backend === "local-sqlite" || rt.bridgeConnected;
     const watchActive = rt.isFolderWatchRunning() || Boolean(cam.folder_watch_running);
 
     if (cam.tether_running) {
@@ -503,14 +428,13 @@
     if ($("set-default-theme") && s.frame_theme) {
       $("set-default-theme").value = s.frame_theme;
     }
-    $("set-drive-webapp-url").value = s.drive_webapp_url || "";
-    $("set-drive-folder-id").value = s.drive_folder_id || "";
-    $("set-drive-upload-originals").checked = Boolean(s.drive_upload_originals);
-    if ($("set-team-passcode") && s.team_passcode !== undefined) {
-      $("set-team-passcode").value = s.team_passcode || "";
+    if ($("set-share-include-originals")) {
+      $("set-share-include-originals").checked = s.share_include_originals !== false;
     }
-    if ($("set-team-sync-enabled")) {
-      $("set-team-sync-enabled").checked = s.team_sync_enabled !== false;
+    const isLocal = window.GradBoothRuntime.backend === "local-sqlite";
+    $("local-cloud-sync-row")?.classList.toggle("hidden", !isLocal);
+    if ($("set-cloud-sync-url")) {
+      $("set-cloud-sync-url").value = s.cloud_sync_url || "";
     }
     if ($("set-bridge-url")) {
       $("set-bridge-url").value = window.GradBoothRuntime.bridgeUrl || "http://127.0.0.1:8000";
@@ -701,11 +625,6 @@
       togglesEl.classList.toggle("hidden", !canLive);
       const idx = sessionPhotos.findIndex((p) => p.id === photo.id) + 1;
       $("preview-meta").textContent = `Shot #${idx} · ${photo.source}`;
-      window.GradBoothRuntime.getPhotoFullUrl(photo).then((fullUrl) => {
-        if (fullUrl && imgEl.src !== fullUrl && state.activePhotoId === photo.id) {
-          imgEl.src = fullUrl;
-        }
-      });
     } else {
       imgEl.classList.add("hidden");
       emptyEl.classList.remove("hidden");
@@ -828,7 +747,7 @@
       const wrap = document.createElement("div");
       wrap.className = `thumb-tile ${photo.id === state.activePhotoId ? "active" : ""}`;
       wrap.innerHTML = `
-        <img src="${escapeHtml(photo.thumb_url)}" alt="Shot ${idx + 1}" />
+        <img src="${escapeHtml(photo.thumb_url)}" alt="Shot ${idx + 1}" loading="lazy" decoding="async" />
         <span class="thumb-badge">#${idx + 1}</span>
         <button class="thumb-del" type="button" title="Delete shot">&times;</button>
       `;
@@ -879,18 +798,34 @@
     }
   }
 
+  async function uploadPhotoBlobOrUrl(input, sessionId, source) {
+    const rt = window.GradBoothRuntime;
+    let bodyPayload;
+    if (rt.backend === "vercel-postgres") {
+      const compressed = await rt.compressForUpload(input);
+      bodyPayload = { ...compressed };
+    } else {
+      const dataUrl = input instanceof Blob ? await rt.blobToDataUrl(input) : String(input);
+      bodyPayload = { image_data: dataUrl };
+    }
+    return api("/api/capture/upload", {
+      method: "POST",
+      body: JSON.stringify({
+        ...currentGraduatePayload(),
+        session_id: sessionId,
+        source,
+        frame_enabled: false,
+        auto_print: false,
+        ...bodyPayload,
+      }),
+    });
+  }
+
   async function takeSingleShot(session, burstLabel = "") {
     const mode = currentMode();
     const sec = Number(state.settings.countdown_seconds ?? 3);
     if (sec > 0) await runCountdown(sec, burstLabel);
     if (state.burstAbort) return null;
-
-    const payload = {
-      ...currentGraduatePayload(),
-      session_id: session.id,
-      frame_enabled: false,
-      auto_print: false,
-    };
 
     let res;
     if (mode === "webcam") {
@@ -902,16 +837,16 @@
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
       canvas.getContext("2d").drawImage(video, 0, 0);
-      const dataUrl = canvas.toDataURL("image/png");
-      res = await api("/api/capture/upload", {
-        method: "POST",
-        body: JSON.stringify({ ...payload, source: "webcam", image_data: dataUrl }),
-      });
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      res = await uploadPhotoBlobOrUrl(dataUrl, session.id, "webcam");
     } else {
       res = await api("/api/capture", {
         method: "POST",
         body: JSON.stringify({
-          ...payload,
+          ...currentGraduatePayload(),
+          session_id: session.id,
+          frame_enabled: false,
+          auto_print: false,
           mode: "canon",
           camera_port: currentCameraPort(),
         }),
@@ -1021,23 +956,7 @@
     const session = await ensureActiveSession();
     try {
       for (const file of Array.from(files)) {
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = () => reject(new Error("Failed to read file"));
-          reader.readAsDataURL(file);
-        });
-        const res = await api("/api/capture/upload", {
-          method: "POST",
-          body: JSON.stringify({
-            ...currentGraduatePayload(),
-            session_id: session.id,
-            source: "upload",
-            frame_enabled: false,
-            auto_print: false,
-            image_data: dataUrl,
-          }),
-        });
+        const res = await uploadPhotoBlobOrUrl(file, session.id, "upload");
         if (res.photo) {
           state.activePhotoId = res.photo.id;
           state.activeSession.photos.push(res.photo);
@@ -1197,7 +1116,7 @@
       btn.type = "button";
       btn.className = `picker-tile ${isSelected ? "selected" : ""}`;
       btn.innerHTML = `
-        <img src="${escapeHtml(photo.thumb_url)}" alt="Shot ${idx + 1}" />
+        <img src="${escapeHtml(photo.thumb_url)}" alt="Shot ${idx + 1}" loading="lazy" decoding="async" />
         <span class="picker-shot-num">#${idx + 1}</span>
         ${isSelected ? `<span class="picker-order">${order + 1}</span>` : ""}
       `;
@@ -1220,6 +1139,18 @@
 
   const debouncedCollagePreview = debounce(updateCollagePreview, 120);
 
+  function selectedFramePhotoUrls(sess, useThumbs = false) {
+    const photos = sess?.photos || [];
+    const byId = new Map(photos.map((p) => [p.id, p]));
+    const slots = currentTemplateObj().slots;
+    let ids = (state.selectedPhotoIds || []).filter((id) => byId.has(id));
+    if (ids.length === 0) ids = photos.slice(0, slots).map((p) => p.id);
+    return ids.slice(0, slots).map((id) => {
+      const p = byId.get(id);
+      return useThumbs ? p.thumb_url : p.original_url;
+    });
+  }
+
   async function updateCollagePreview() {
     const sess = state.activeSession;
     if (!sess) return;
@@ -1227,20 +1158,41 @@
     const loading = $("collage-preview-loading");
     loading.classList.remove("hidden");
     try {
-      const previewUrl = await window.GradBoothRuntime.getCollagePreviewUrl(sess.id, {
-        template: state.selectedTemplate,
-        theme: state.selectedTheme,
-        photos: state.selectedPhotoIds,
-      });
-      img.onload = () => loading.classList.add("hidden");
-      img.onerror = () => loading.classList.add("hidden");
-      img.src = previewUrl;
+      if (window.GradBoothRuntime.backend === "local-sqlite") {
+        const params = new URLSearchParams({
+          template: state.selectedTemplate,
+          theme: state.selectedTheme,
+          photos: state.selectedPhotoIds.join(","),
+          t: String(Date.now()),
+        });
+        img.onload = () => loading.classList.add("hidden");
+        img.onerror = () => loading.classList.add("hidden");
+        img.src = `./api/sessions/${encodeURIComponent(sess.id)}/preview?${params.toString()}`;
+      } else {
+        const tag = currentGraduatePayload();
+        const dataUrl = await window.GradBoothRuntime.renderCollageDataUrl({
+          photoUrls: selectedFramePhotoUrls(sess, true),
+          templateId: state.selectedTemplate,
+          themeId: state.selectedTheme,
+          studentName: tag.student_name || sess.student_name,
+          studentId: tag.student_id || sess.student_id,
+          department: tag.department || sess.department,
+          ceremonyTitle: state.settings.ceremony_title,
+          ceremonySubtitle: state.settings.ceremony_subtitle,
+          scale: 0.45,
+          mimeType: "image/jpeg",
+          quality: 0.85,
+        });
+        img.onload = () => loading.classList.add("hidden");
+        img.onerror = () => loading.classList.add("hidden");
+        img.src = dataUrl;
+      }
     } catch {
       loading.classList.add("hidden");
     }
   }
 
-  async function generateCollageAndShowQR(uploadToDrive = true) {
+  async function generateCollageAndShowQR() {
     const sess = state.activeSession;
     if (!sess) return;
     if (state.selectedPhotoIds.length === 0) {
@@ -1251,33 +1203,43 @@
     const btn = $("btn-generate-qr");
     const prevText = btn.textContent;
     btn.disabled = true;
-    btn.textContent = "Uploading to Google Drive...";
+    btn.textContent = "Saving frame...";
 
     try {
       const tag = currentGraduatePayload();
+      const body = {
+        frame_template: state.selectedTemplate,
+        frame_theme: state.selectedTheme,
+        selected_photo_ids: state.selectedPhotoIds,
+        student_name: tag.student_name,
+        student_id: tag.student_id,
+        department: tag.department,
+      };
+      if (window.GradBoothRuntime.backend !== "local-sqlite") {
+        body.collage_data = await window.GradBoothRuntime.renderCollageDataUrl({
+          photoUrls: selectedFramePhotoUrls(sess, false),
+          templateId: state.selectedTemplate,
+          themeId: state.selectedTheme,
+          studentName: tag.student_name || sess.student_name,
+          studentId: tag.student_id || sess.student_id,
+          department: tag.department || sess.department,
+          ceremonyTitle: state.settings.ceremony_title,
+          ceremonySubtitle: state.settings.ceremony_subtitle,
+          scale: 1.0,
+          mimeType: "image/jpeg",
+          quality: 0.92,
+        });
+      }
       const res = await api(`/api/sessions/${encodeURIComponent(sess.id)}/collage`, {
         method: "POST",
-        body: JSON.stringify({
-          frame_template: state.selectedTemplate,
-          frame_theme: state.selectedTheme,
-          selected_photo_ids: state.selectedPhotoIds,
-          student_name: tag.student_name,
-          student_id: tag.student_id,
-          department: tag.department,
-          upload_to_drive: uploadToDrive,
-        }),
+        body: JSON.stringify(body),
       });
       state.activeSession = res.session;
       renderStats(res.stats);
       renderSessionHeader();
       refreshSessionsIfVisible();
-
-      if (res.drive_result && !res.drive_result.ok) {
-        showToast(res.drive_result.error || "Google Drive upload failed", "error");
-      } else if (res.drive_result?.ok) {
-        showToast("Uploaded to Google Drive!");
-      }
-      openQRModal(res.session, res.drive_result?.error || "");
+      showToast("Frame saved! QR ready.");
+      openQRModal(res.session);
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -1286,7 +1248,7 @@
     }
   }
 
-  function openQRModal(session, driveError = "") {
+  function openQRModal(session) {
     state.qrSession = session;
     const title = session.student_name
       ? `${session.student_name} · Scan QR to download`
@@ -1299,50 +1261,33 @@
     const qrWrap = $("qr-svg-wrap");
     const urlText = $("qr-share-url-text");
     const copyBtn = $("btn-copy-share-url");
-    const reuploadBtn = $("btn-reupload-drive");
-    const connectBtn = $("btn-qr-connect-drive");
 
-    if (session.share_source === "drive" && session.share_url) {
-      badge.textContent = "Google Drive QR (Works on 4G/5G)";
+    if (session.share_url && session.qr_url) {
+      badge.textContent = "Scan QR to Download (No Password Needed)";
       badge.className = "qr-badge";
-      const qrSrc = session.qr_url.startsWith("data:")
-        ? session.qr_url
-        : `${session.qr_url.startsWith("/") ? `.${session.qr_url}` : session.qr_url}&t=${Date.now()}`;
-      $("qr-code-img").src = qrSrc;
+      const baseQr = session.qr_url.startsWith("/") ? `.${session.qr_url}` : session.qr_url;
+      $("qr-code-img").src = `${baseQr}&t=${Date.now()}`;
       qrWrap.classList.remove("hidden");
       urlText.textContent = session.share_url;
       urlText.classList.remove("hidden");
       note.classList.add("hidden");
       copyBtn.classList.remove("hidden");
-      reuploadBtn.classList.add("hidden");
-      connectBtn.classList.add("hidden");
     } else {
-      badge.textContent = "Google Drive Upload Needed";
+      badge.textContent = "Save Frame First";
       badge.className = "qr-badge wifi";
       qrWrap.classList.add("hidden");
       urlText.classList.add("hidden");
-      note.textContent =
-        driveError ||
-        (state.drive.connected
-          ? "Click Upload to Drive & Show QR to generate the senior's Google Drive QR code."
-          : "Connect your Google Drive once so finished photos upload straight to your gradbooth folder and generate a 4G/5G QR code.");
+      note.textContent = "Click Save Frame & Show QR to generate this senior's download link.";
       note.classList.remove("hidden");
       copyBtn.classList.add("hidden");
-      reuploadBtn.classList.toggle("hidden", !state.drive.connected);
-      connectBtn.classList.toggle("hidden", Boolean(state.drive.connected));
     }
 
     const dl = $("link-download-collage");
     if (session.collage_url) {
-      if (session.collage_url.startsWith("blob:") || session.collage_url.startsWith("data:")) {
-        dl.href = session.collage_url;
-        dl.download = `${session.id || "collage"}.png`;
-      } else {
-        const baseCollage = session.collage_url.startsWith("/") ? `.${session.collage_url}` : session.collage_url;
-        const sep = baseCollage.includes("?") ? "&" : "?";
-        dl.href = `${baseCollage}${sep}download=1`;
-        dl.download = `${session.id || "collage"}.png`;
-      }
+      const baseCollage = session.collage_url.startsWith("/") ? `.${session.collage_url}` : session.collage_url;
+      const sep = baseCollage.includes("?") ? "&" : "?";
+      dl.href = `${baseCollage}${sep}download=1`;
+      dl.download = `${session.id || "collage"}.jpg`;
       dl.classList.remove("hidden");
     } else {
       dl.classList.add("hidden");
@@ -1354,16 +1299,32 @@
   // ------------------------------------------------------------------
   // Sessions Cluster Gallery Tab
   // ------------------------------------------------------------------
-  async function loadSessions() {
+  async function loadSessions(silent = false) {
     try {
       const q = encodeURIComponent($("sessions-search")?.value.trim() || "");
       const dept = encodeURIComponent($("sessions-department")?.value || "");
       const data = await api(`/api/sessions?q=${q}&department=${dept}`);
-      state.sessions = data.sessions || [];
+      const list = data.sessions || [];
+      const sig = list.map((s) => `${s.id}:${s.photo_count}:${s.status}:${s.collage_url ? 1 : 0}:${s.updated_at || ""}`).join("|");
+      state.sessions = list;
       renderStats(data.stats);
-      renderSessionsGrid();
+      if (!silent || sig !== state.lastSessionsSig) {
+        state.lastSessionsSig = sig;
+        renderSessionsGrid();
+        if (state.activeSession?.id) {
+          const updated = list.find((s) => s.id === state.activeSession.id);
+          if (updated && updated.photo_count !== (state.activeSession.photos?.length || 0)) {
+            state.activeSession = updated;
+            renderSessionHeader();
+            renderSessionStrip();
+            if (state.boothStep === "frame") renderPhotoPicker();
+          }
+        }
+      }
+      setSyncBadge("Synced", "ok");
     } catch (err) {
-      showToast(err.message, "error");
+      if (!silent && !err.authRequired) showToast(err.message, "error");
+      if (silent) setSyncBadge("Sync retry", "warn");
     }
   }
 
@@ -1397,8 +1358,8 @@
       const displayTitle = sess.student_name
         ? `#${sess.session_number} · ${sess.student_name}`
         : `Session #${sess.session_number}`;
-      const badgeCls = sess.share_source === "drive" ? "qr-badge" : "qr-badge wifi";
-      const badgeLabel = sess.share_source === "drive" ? "Drive QR" : sess.collage_url ? "Pending Upload" : "Unframed";
+      const badgeCls = sess.collage_url ? "qr-badge" : "qr-badge wifi";
+      const badgeLabel = sess.collage_url ? "QR Ready" : "Unframed";
 
       card.innerHTML = `
         <div class="session-card-media" data-act="open">${mediaHtml}</div>
@@ -1553,9 +1514,37 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
+    $("form-team-login")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("login-error");
+      const btn = $("btn-login-submit");
+      errEl.classList.add("hidden");
+      btn.disabled = true;
+      btn.textContent = "Unlocking...";
+      try {
+        await api("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ password: $("login-password").value }),
+        });
+        $("login-password").value = "";
+        await unlockBooth();
+      } catch (err) {
+        errEl.textContent = err.message || "Incorrect password";
+        errEl.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Unlock Booth";
+      }
+    });
+
+    $("btn-lock-booth")?.addEventListener("click", async () => {
+      await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+      showLoginGate("");
+    });
+
     $("btn-refresh-devices").addEventListener("click", async () => {
       state.canonLiveError = false;
-      if (window.GradBoothRuntime.mode === "static") {
+      if (window.GradBoothRuntime.backend === "vercel-postgres") {
         await window.GradBoothRuntime.checkBridge();
       }
       await loadStatus();
@@ -1565,16 +1554,11 @@
       showToast("Camera refreshed");
     });
 
-    $("btn-sync-now")?.addEventListener("click", () => {
-      if (window.GradBoothRuntime.syncState === "locked") {
-        openModal("modal-team-lock");
-      } else {
-        window.GradBoothRuntime.syncNow(true);
-      }
+    $("btn-sync-now")?.addEventListener("click", async () => {
+      setSyncBadge("Syncing...", "warn");
+      await Promise.all([loadSessions(false), loadGraduates()]);
+      showToast("Synced with database");
     });
-
-    $("btn-export-csv")?.addEventListener("click", () => window.GradBoothRuntime.exportCsv());
-    $("btn-export-zip")?.addEventListener("click", () => window.GradBoothRuntime.exportZip());
 
     $("select-webcam-device")?.addEventListener("change", (e) => {
       state.webcamDeviceId = e.target.value;
@@ -1585,23 +1569,7 @@
       try {
         const res = await window.GradBoothRuntime.startBrowserFolderWatch(async (file, filename, folderName) => {
           const session = await ensureActiveSession();
-          const dataUrl = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = () => reject(new Error("Failed to read file"));
-            reader.readAsDataURL(file);
-          });
-          const uploaded = await api("/api/capture/upload", {
-            method: "POST",
-            body: JSON.stringify({
-              ...currentGraduatePayload(),
-              session_id: session.id,
-              source: `Folder (${folderName})`,
-              frame_enabled: false,
-              auto_print: false,
-              image_data: dataUrl,
-            }),
-          });
+          const uploaded = await uploadPhotoBlobOrUrl(file, session.id, `Folder (${folderName})`);
           if (uploaded?.photo) {
             state.activePhotoId = uploaded.photo.id;
             if (!state.activeSession.photos) state.activeSession.photos = [];
@@ -1644,7 +1612,6 @@
       if (files.length > 0) handleFileUploads(files);
     });
 
-    $("btn-drive-status").addEventListener("click", () => openModal("modal-settings"));
     $("btn-open-settings").addEventListener("click", () => openModal("modal-settings"));
 
     $("btn-step-shoot").addEventListener("click", () => setBoothStep("shoot"));
@@ -1744,7 +1711,7 @@
       debouncedCollagePreview();
     });
 
-    $("btn-generate-qr").addEventListener("click", () => generateCollageAndShowQR(true));
+    $("btn-generate-qr").addEventListener("click", () => generateCollageAndShowQR());
 
     // QR modal actions
     $("btn-copy-share-url").addEventListener("click", async () => {
@@ -1758,24 +1725,6 @@
       }
     });
 
-    $("btn-qr-connect-drive").addEventListener("click", () => {
-      closeModal("modal-qr");
-      openModal("modal-settings");
-      if (window.GradBoothRuntime.mode === "static") {
-        $("set-drive-webapp-url")?.focus();
-      } else {
-        startGoogleDriveConnect();
-      }
-    });
-
-    $("btn-reupload-drive").addEventListener("click", async () => {
-      if (!state.qrSession) return;
-      state.activeSession = state.qrSession;
-      syncStudioSelectionFromSession();
-      closeModal("modal-qr");
-      await generateCollageAndShowQR(true);
-    });
-
     $("btn-qr-next-senior").addEventListener("click", async () => {
       closeModal("modal-qr");
       await createNewSession(true);
@@ -1783,10 +1732,10 @@
     });
 
     // Sessions search & filter
-    $("sessions-search").addEventListener("input", debounce(loadSessions, 180));
-    $("sessions-department").addEventListener("change", loadSessions);
+    $("sessions-search").addEventListener("input", debounce(() => loadSessions(false), 180));
+    $("sessions-department").addEventListener("change", () => loadSessions(false));
 
-    // Settings + Google Drive test/copy
+    // Settings
     $("form-settings").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
@@ -1798,71 +1747,16 @@
             countdown_seconds: Number($("set-countdown").value || 0),
             frame_template: $("set-default-template").value,
             frame_theme: $("set-default-theme").value,
-            drive_webapp_url: $("set-drive-webapp-url").value.trim(),
-            drive_folder_id: $("set-drive-folder-id").value.trim(),
-            drive_upload_originals: $("set-drive-upload-originals").checked,
-            team_passcode: $("set-team-passcode")?.value ?? "",
-            team_sync_enabled: $("set-team-sync-enabled")?.checked ?? true,
+            share_include_originals: $("set-share-include-originals")?.checked ?? true,
+            cloud_sync_url: $("set-cloud-sync-url")?.value.trim() || "",
           }),
         });
         state.settings = res.settings;
-        state.drive.configured = Boolean(String(res.settings.drive_webapp_url || "").trim());
         syncSettingsControls();
-        renderDriveBadge();
         closeModal("modal-settings");
         showToast("Settings saved");
       } catch (err) {
         showToast(err.message, "error");
-      }
-    });
-
-    $("btn-connect-drive").addEventListener("click", startGoogleDriveConnect);
-
-    $("btn-test-drive").addEventListener("click", async () => {
-      const out = $("drive-test-result");
-      out.textContent = "Testing Google Drive connection...";
-      out.classList.remove("hidden");
-      try {
-        const res = await api("/api/drive/test", {
-          method: "POST",
-          body: JSON.stringify({
-            drive_webapp_url: $("set-drive-webapp-url").value.trim(),
-            drive_folder_id: $("set-drive-folder-id").value.trim(),
-            team_passcode: $("set-team-passcode")?.value ?? "",
-          }),
-        });
-        out.textContent = `Connected to Drive folder: "${res.folder_name}"`;
-        showToast("Google Drive connected!");
-      } catch (err) {
-        out.textContent = `Connection failed: ${err.message}`;
-        showToast(err.message, "error");
-      }
-    });
-
-    $("btn-copy-apps-script").addEventListener("click", async () => {
-      try {
-        const data = await api("/api/drive/script");
-        await navigator.clipboard.writeText(data.script);
-        showToast("Apps Script copied! Paste it into script.google.com");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-
-    $("btn-copy-team-link")?.addEventListener("click", async () => {
-      const webappUrl = $("set-drive-webapp-url").value.trim();
-      if (!webappUrl) {
-        showToast("Paste your Google Apps Script Web App URL first", "error");
-        return;
-      }
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const hasPass = Boolean($("set-team-passcode")?.value.trim());
-      const link = `${base}?drive=${encodeURIComponent(webappUrl)}${hasPass ? "&lock=1" : ""}`;
-      try {
-        await navigator.clipboard.writeText(link);
-        showToast("Team link copied! Share it with your organizers.");
-      } catch {
-        showToast(link);
       }
     });
 
@@ -1878,29 +1772,6 @@
         showToast("Local Canon bridge connected!");
       } else {
         msgEl.textContent = `No local bridge found at ${res.url}. Run Start_Photo_Booth first, or use Watch folder / Webcam.`;
-      }
-    });
-
-    $("form-team-lock")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errEl = $("team-lock-error");
-      errEl.classList.add("hidden");
-      const pass = $("input-team-lock-passcode").value;
-      const remember = $("check-remember-passcode").checked;
-      await window.GradBoothRuntime.setTeamPasscode(pass, remember);
-      try {
-        const res = await window.GradBoothRuntime.syncNow(true);
-        if (res.auth_required) {
-          errEl.textContent = "Incorrect passcode. Please try again.";
-          errEl.classList.remove("hidden");
-          return;
-        }
-        closeModal("modal-team-lock");
-        $("input-team-lock-passcode").value = "";
-        showToast("Team folder unlocked!");
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.classList.remove("hidden");
       }
     });
 
@@ -2052,31 +1923,14 @@
     };
   }
 
-  async function init() {
+  async function unlockBooth() {
+    $("team-login-screen")?.classList.add("hidden");
+    $("app-shell")?.classList.remove("hidden");
     const rt = window.GradBoothRuntime;
-    rt.onSyncStateChange = (info) => renderSyncBadge(info);
-    rt.onAuthRequired = () => openModal("modal-team-lock");
-    rt.onSyncDataUpdated = async () => {
-      await Promise.all([loadSessions(), loadGraduates()]);
-      if (state.activeSession?.id) {
-        const updated = state.sessions.find((s) => s.id === state.activeSession.id);
-        if (updated) {
-          state.activeSession = updated;
-          renderSessionHeader();
-          renderSessionStrip();
-          if (state.boothStep === "frame") renderPhotoPicker();
-        }
-      }
-    };
-
-    await rt.init();
-    populateDepartmentSelects();
-    wireEvents();
     connectEventStream();
-    await Promise.all([loadStatus(), loadGraduates(), loadSessions()]);
+    await Promise.all([loadStatus(), loadGraduates(), loadSessions(false)]);
 
-    // Auto-poll camera status every 5s in server mode while waiting for a Canon USB camera
-    if (rt.mode === "server" && !state.statusPollId) {
+    if (rt.backend === "local-sqlite" && !state.statusPollId) {
       state.statusPollId = setInterval(() => {
         if (state.activeTab === "capture" && !state.camera.connected && !state.capturing) {
           loadStatus().catch(() => {});
@@ -2084,7 +1938,13 @@
       }, 5000);
     }
 
-    // Resume latest unfinished session if it has shots, else start a clean session ready to shoot
+    // ponytail: 5s metadata poll; switch to Realtime/SSE if sub-second multi-booth sync needed
+    if (rt.backend === "vercel-postgres" && !state.syncPollId) {
+      state.syncPollId = setInterval(() => {
+        if (!state.capturing) loadSessions(true);
+      }, 5000);
+    }
+
     const latest = state.sessions[0];
     if (latest && latest.status !== "completed" && latest.photo_count > 0) {
       state.activeSession = latest;
@@ -2096,9 +1956,22 @@
       renderSessionHeader();
       renderSessionStrip();
       renderActivePreview();
-    } else {
+    } else if (rt.dbConfigured) {
       await createNewSession(true);
     }
+  }
+
+  async function init() {
+    const rt = window.GradBoothRuntime;
+    populateDepartmentSelects();
+    wireEvents();
+
+    const auth = await rt.init();
+    if (!auth.authenticated) {
+      showLoginGate("");
+      return;
+    }
+    await unlockBooth();
   }
 
   init();

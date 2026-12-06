@@ -7,11 +7,15 @@ import atexit
 import base64
 import binascii
 import csv
+import hashlib
+import hmac
 import html
 import io
 import json
 import mimetypes
+import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -19,16 +23,18 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from uuid import uuid4
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from camera import CameraController
 from config import (
+    DEFAULT_TEAM_PASSWORD,
     DEPARTMENTS,
     FRAME_TEMPLATES,
     FRAME_THEMES,
@@ -37,19 +43,6 @@ from config import (
     get_data_paths,
 )
 from db import Database, normalize_department
-from drive import (
-    APPS_SCRIPT_SOURCE,
-    DEFAULT_DRIVE_FOLDER_ID,
-    get_drive_status,
-    get_lan_ip,
-    start_rclone_connect,
-    sync_delete_photo_from_drive,
-    sync_delete_session_from_drive,
-    sync_push_photo_to_drive,
-    sync_push_session_to_drive,
-    test_drive_connection,
-    upload_session_to_drive,
-)
 from imaging import (
     build_collage_image,
     process_and_save_photo,
@@ -106,69 +99,93 @@ def _ensure_active_session_for_shutter(state: AppState) -> dict[str, Any]:
     return created
 
 
-def _sync_config(state: AppState) -> tuple[str, str, str] | None:
+def get_lan_ip() -> str:
+    """Detect the machine's local Wi-Fi/Ethernet IP address."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return "127.0.0.1"
+
+
+def _team_password() -> str:
+    return (
+        os.environ.get("GRADBOOTH_TEAM_PASSWORD")
+        or os.environ.get("TEAM_PASSWORD")
+        or DEFAULT_TEAM_PASSWORD
+    )
+
+
+def _make_auth_token(password: str) -> str:
+    return hmac.new(
+        password.encode("utf-8"),
+        b"iispp-gradbooth-team-v1",
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _push_photo_to_cloud(state: AppState, session: dict[str, Any], photo: dict[str, Any]) -> None:
+    """Optional background sync from local Canon USB laptop to hosted Vercel Postgres."""
     settings = state.db.get_settings()
-    url = str(settings.get("drive_webapp_url", "")).strip()
-    if not url or not bool(settings.get("team_sync_enabled", True)):
-        return None
-    fid = str(settings.get("drive_folder_id", "")).strip() or DEFAULT_DRIVE_FOLDER_ID
-    passcode = str(settings.get("team_passcode", ""))
-    return url, fid, passcode
-
-
-def _schedule_sync_photo(state: AppState, session_id: str, photo: dict[str, Any]) -> None:
-    cfg = _sync_config(state)
-    if not cfg or not session_id:
-        return
-    url, fid, passcode = cfg
-    session = state.db.get_session(session_id)
-    if not session:
+    cloud_url = str(settings.get("cloud_sync_url", "")).strip().rstrip("/")
+    if not cloud_url:
         return
     orig_path = state.paths.originals_dir / photo["original_filename"]
-    thumb_path = state.paths.thumbs_dir / photo["thumb_filename"]
-    state.sync_pool.submit(
-        sync_push_photo_to_drive,
-        url,
-        fid,
-        passcode,
-        session,
-        photo,
-        orig_path,
-        thumb_path,
-    )
-
-
-def _schedule_sync_session(
-    state: AppState, session: dict[str, Any], collage_path: Path | None = None
-) -> None:
-    cfg = _sync_config(state)
-    if not cfg:
+    if not orig_path.is_file():
         return
-    url, fid, passcode = cfg
-    state.sync_pool.submit(
-        sync_push_session_to_drive,
-        url,
-        fid,
-        passcode,
-        session,
-        collage_path,
-    )
 
+    def _job() -> None:
+        try:
+            import requests
 
-def _schedule_sync_delete_photo(state: AppState, photo_id: str) -> None:
-    cfg = _sync_config(state)
-    if not cfg:
-        return
-    url, fid, passcode = cfg
-    state.sync_pool.submit(sync_delete_photo_from_drive, url, fid, passcode, photo_id)
+            with Image.open(orig_path) as im:
+                rgb = ImageOps.exif_transpose(im).convert("RGB")
+                rgb.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                rgb.save(buf, format="JPEG", quality=86, optimize=True)
+                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
+            headers = {
+                "Content-Type": "application/json",
+                "X-Team-Password": _team_password(),
+            }
+            requests.post(
+                f"{cloud_url}/api/sessions",
+                json={
+                    "id": session["id"],
+                    "student_id": session.get("student_id", ""),
+                    "student_name": session.get("student_name", ""),
+                    "department": session.get("department", ""),
+                    "frame_template": session.get("frame_template", "grid_6"),
+                    "frame_theme": session.get("frame_theme", "iispp_ivory"),
+                },
+                headers=headers,
+                timeout=15,
+            )
+            requests.post(
+                f"{cloud_url}/api/capture/upload",
+                json={
+                    "id": photo["id"],
+                    "session_id": session["id"],
+                    "student_id": photo.get("student_id", ""),
+                    "student_name": photo.get("student_name", ""),
+                    "department": photo.get("department", ""),
+                    "source": photo.get("source", "canon"),
+                    "image_data": f"data:image/jpeg;base64,{b64}",
+                },
+                headers=headers,
+                timeout=30,
+            )
+        except Exception as exc:
+            print(f"[GradBooth] Cloud sync failed: {exc}", file=sys.stderr)
 
-def _schedule_sync_delete_session(state: AppState, session_id: str) -> None:
-    cfg = _sync_config(state)
-    if not cfg:
-        return
-    url, fid, passcode = cfg
-    state.sync_pool.submit(sync_delete_session_from_drive, url, fid, passcode, session_id)
+    state.sync_pool.submit(_job)
 
 
 def create_app_state(data_dir: Path | None = None) -> AppState:
@@ -195,7 +212,7 @@ def create_app_state(data_dir: Path | None = None) -> AppState:
                     "auto_print": False,
                 },
             )
-            _schedule_sync_photo(state, session["id"], photo)
+            _push_photo_to_cloud(state, session, photo)
             emit_event(
                 state,
                 {
@@ -224,18 +241,19 @@ def _enrich_photo(photo: dict[str, Any]) -> dict[str, Any]:
 
 
 def _enrich_session(session: dict[str, Any], lan_base: str) -> dict[str, Any]:
-    """Attach collage, Google Drive share, and QR URLs plus enriched photos to a session dict."""
+    """Attach collage, passwordless share URL, and QR URL plus enriched photos to a session."""
     ts = int(time.time() * 1000)
     enriched = dict(session)
     enriched["photos"] = [_enrich_photo(p) for p in session.get("photos", [])]
     enriched["photo_count"] = len(enriched["photos"])
     collage_file = str(session.get("collage_filename") or "")
     enriched["collage_url"] = f"/media/collages/{collage_file}?v={ts}" if collage_file else ""
-    drive_url = str(session.get("drive_url") or "").strip()
-    enriched["local_share_url"] = f"{lan_base}/share/{quote(session['id'])}"
-    enriched["share_url"] = drive_url
-    enriched["share_source"] = "drive" if drive_url else "pending"
-    enriched["qr_url"] = f"/api/qr?text={quote(drive_url, safe='')}" if drive_url else ""
+    share_token = str(session.get("share_token") or "").strip()
+    share_url = f"{lan_base}/share/{quote(share_token)}" if share_token else ""
+    enriched["share_token"] = share_token
+    enriched["share_url"] = share_url
+    enriched["share_source"] = "database" if share_url else "pending"
+    enriched["qr_url"] = f"/api/qr?text={quote(share_url, safe='')}" if share_url else ""
     return enriched
 
 
@@ -390,10 +408,44 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             pass
 
         def _send_cors_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
+            origin = self.headers.get("Origin")
+            self.send_header("Access-Control-Allow-Origin", origin if origin else "*")
+            if origin:
+                self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Team-Password, X-Team-Token")
             self.send_header("Access-Control-Allow-Private-Network", "true")
+
+        def _is_authenticated(self) -> bool:
+            pw = _team_password()
+            expected_token = _make_auth_token(pw)
+            hdr_pw = self.headers.get("X-Team-Password", "")
+            if hdr_pw and hmac.compare_digest(hdr_pw, pw):
+                return True
+            hdr_tok = self.headers.get("X-Team-Token", "")
+            if hdr_tok and hmac.compare_digest(hdr_tok, expected_token):
+                return True
+            raw_cookie = self.headers.get("Cookie", "")
+            if raw_cookie:
+                cookie = SimpleCookie()
+                try:
+                    cookie.load(raw_cookie)
+                except Exception:
+                    return False
+                morsel = cookie.get("gradbooth_team")
+                if morsel and hmac.compare_digest(morsel.value, expected_token):
+                    return True
+            return False
+
+        def _require_auth(self) -> bool:
+            if self._is_authenticated():
+                return True
+            self._send_json(
+                HTTPStatus.UNAUTHORIZED,
+                {"error": "Team login required", "auth_required": True},
+            )
+            return False
 
         def do_OPTIONS(self) -> None:
             self.send_response(HTTPStatus.NO_CONTENT)
@@ -455,7 +507,84 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             cache = "public, max-age=3600" if rel_path == "iispp-logo.png" else "no-store"
             self._send_bytes(HTTPStatus.OK, target.read_bytes(), content_type, cache_control=cache)
 
+        def _serve_file_bytes(
+            self, target: Path, download_name: str = "", cache_control: str = "no-store"
+        ) -> None:
+            headers = {}
+            if download_name:
+                headers["Content-Disposition"] = f'attachment; filename="{download_name}"'
+            if target.suffix.lower() == ".png":
+                content_type = "image/png"
+            else:
+                guessed, _ = mimetypes.guess_type(str(target))
+                content_type = guessed or "image/jpeg"
+            self._send_bytes(
+                HTTPStatus.OK, target.read_bytes(), content_type, headers, cache_control=cache_control
+            )
+
+        def _serve_share_media(self, raw_path: str, query: dict[str, list[str]]) -> None:
+            is_download = query.get("download", ["0"])[0] == "1"
+            m_col = re.fullmatch(r"/media/share/([^/]+)/collage", raw_path)
+            if m_col:
+                token = unquote(m_col.group(1))
+                session = state.db.get_session_by_share_token(token)
+                collage_file = str(session.get("collage_filename") or "") if session else ""
+                if not session or not collage_file:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                    return
+                target = (state.paths.collages_dir / collage_file).resolve()
+                if target.parent != state.paths.collages_dir.resolve() or not target.is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+                    return
+                self._serve_file_bytes(
+                    target, download_name=collage_file if is_download else ""
+                )
+                return
+
+            m_photo = re.fullmatch(r"/media/share/([^/]+)/photo/([^/]+)", raw_path)
+            if m_photo:
+                token = unquote(m_photo.group(1))
+                photo_id = unquote(m_photo.group(2))
+                session = state.db.get_session_by_share_token(token)
+                if not session:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                    return
+                matched = next(
+                    (p for p in session.get("photos", []) if p["id"] == photo_id),
+                    None,
+                )
+                if not matched:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Photo not found"})
+                    return
+                fname = (
+                    matched["original_filename"]
+                    if is_download or query.get("size", [""])[0] == "full"
+                    else matched["thumb_filename"]
+                )
+                base_dir = (
+                    state.paths.originals_dir
+                    if fname == matched["original_filename"]
+                    else state.paths.thumbs_dir
+                )
+                target = (base_dir / fname).resolve()
+                if target.parent != base_dir.resolve() or not target.is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+                    return
+                self._serve_file_bytes(
+                    target,
+                    download_name=fname if is_download else "",
+                    cache_control="public, max-age=86400" if not is_download else "no-store",
+                )
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
         def _serve_media(self, raw_path: str, query: dict[str, list[str]]) -> None:
+            if raw_path.startswith("/media/share/"):
+                self._serve_share_media(raw_path, query)
+                return
+            if not self._require_auth():
+                return
             parts = raw_path.split("/")
             if len(parts) != 4 or ".." in raw_path or "\\" in raw_path:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Invalid media path"})
@@ -482,22 +611,16 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
                 return
 
-            headers = {}
             is_download = query.get("download", ["0"])[0] == "1"
-            if is_download:
-                headers["Content-Disposition"] = f'attachment; filename="{filename}"'
-            if target.suffix.lower() == ".png":
-                content_type = "image/png"
-            else:
-                guessed, _ = mimetypes.guess_type(str(target))
-                content_type = guessed or "image/jpeg"
             cache = (
-                "public, max-age=86400, immutable"
+                "private, max-age=86400, immutable"
                 if kind in {"originals", "thumbs"} and not is_download
                 else "no-store"
             )
-            self._send_bytes(
-                HTTPStatus.OK, target.read_bytes(), content_type, headers, cache_control=cache
+            self._serve_file_bytes(
+                target,
+                download_name=filename if is_download else "",
+                cache_control=cache,
             )
 
         def _lan_base_url(self) -> str:
@@ -534,19 +657,18 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._handle_qr(text)
                 return
 
-            if path == "/api/drive/script":
-                self._send_json(HTTPStatus.OK, {"script": APPS_SCRIPT_SOURCE})
-                return
-
-            if path == "/api/drive/status":
-                settings = state.db.get_settings()
+            if path == "/api/auth/me":
                 self._send_json(
                     HTTPStatus.OK,
-                    get_drive_status(
-                        webapp_url=str(settings.get("drive_webapp_url", "")),
-                        folder_id=str(settings.get("drive_folder_id", DEFAULT_DRIVE_FOLDER_ID)),
-                    ),
+                    {
+                        "authenticated": self._is_authenticated(),
+                        "backend": "local-sqlite",
+                        "db_configured": True,
+                    },
                 )
+                return
+
+            if not self._require_auth():
                 return
 
             if path == "/api/events":
@@ -563,6 +685,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     HTTPStatus.OK,
                     {
+                        "backend": "local-sqlite",
+                        "db_configured": True,
                         "camera": state.camera.get_status(),
                         "printers": list_printers(),
                         "settings": settings,
@@ -570,10 +694,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                         "departments": list(DEPARTMENTS),
                         "frame_templates": _public_frame_templates(),
                         "frame_themes": _public_frame_themes(),
-                        "drive": get_drive_status(
-                            webapp_url=str(settings.get("drive_webapp_url", "")),
-                            folder_id=str(settings.get("drive_folder_id", DEFAULT_DRIVE_FOLDER_ID)),
-                        ),
                     },
                 )
                 return
@@ -670,6 +790,40 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
+            if path == "/api/auth/login":
+                entered = str(body.get("password", ""))
+                pw = _team_password()
+                if not hmac.compare_digest(entered, pw):
+                    self._send_json(
+                        HTTPStatus.UNAUTHORIZED,
+                        {"error": "Incorrect team password", "auth_required": True},
+                    )
+                    return
+                token = _make_auth_token(pw)
+                payload = json.dumps({"ok": True, "token": token}).encode("utf-8")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    payload,
+                    "application/json; charset=utf-8",
+                    {
+                        "Set-Cookie": f"gradbooth_team={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000"
+                    },
+                )
+                return
+
+            if path == "/api/auth/logout":
+                payload = json.dumps({"ok": True}).encode("utf-8")
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    payload,
+                    "application/json; charset=utf-8",
+                    {"Set-Cookie": "gradbooth_team=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"},
+                )
+                return
+
+            if not self._require_auth():
+                return
+
             if path == "/api/sessions":
                 self._handle_create_session(body)
                 return
@@ -689,24 +843,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if collage_match:
                 session_id = unquote(collage_match.group(1))
                 self._handle_build_session_collage(session_id, body)
-                return
-
-            if path == "/api/drive/connect":
-                settings = state.db.get_settings()
-                folder_id = str(body.get("drive_folder_id", settings.get("drive_folder_id", DEFAULT_DRIVE_FOLDER_ID)))
-                result = start_rclone_connect(folder_id=folder_id)
-                status_code = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST
-                self._send_json(status_code, result)
-                return
-
-            if path == "/api/drive/test":
-                settings = state.db.get_settings()
-                webapp_url = str(body.get("drive_webapp_url", settings.get("drive_webapp_url", "")))
-                folder_id = str(body.get("drive_folder_id", settings.get("drive_folder_id", "")))
-                passcode = str(body.get("team_passcode", settings.get("team_passcode", "")))
-                result = test_drive_connection(webapp_url, folder_id, passcode=passcode)
-                status_code = HTTPStatus.OK if result.get("ok") else HTTPStatus.BAD_REQUEST
-                self._send_json(status_code, result)
                 return
 
             if path == "/api/capture":
@@ -738,6 +874,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"})
 
         def do_PATCH(self) -> None:
+            if not self._require_auth():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
             try:
@@ -762,7 +900,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 if not updated:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Session not found"})
                     return
-                _schedule_sync_session(state, updated)
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -781,6 +918,8 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"})
 
         def do_DELETE(self) -> None:
+            if not self._require_auth():
+                return
             parsed = urlparse(self.path)
             path = parsed.path
 
@@ -797,7 +936,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     (state.paths.print_dir / p["print_filename"]).unlink(missing_ok=True)
                 if deleted.get("collage_filename"):
                     (state.paths.collages_dir / deleted["collage_filename"]).unlink(missing_ok=True)
-                _schedule_sync_delete_session(state, session_id)
                 self._send_json(
                     HTTPStatus.OK,
                     {"deleted": session_id, "stats": state.db.get_stats()},
@@ -814,7 +952,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 (state.paths.originals_dir / deleted["original_filename"]).unlink(missing_ok=True)
                 (state.paths.thumbs_dir / deleted["thumb_filename"]).unlink(missing_ok=True)
                 (state.paths.print_dir / deleted["print_filename"]).unlink(missing_ok=True)
-                _schedule_sync_delete_photo(state, photo_id)
                 self._send_json(
                     HTTPStatus.OK,
                     {"deleted": photo_id, "stats": state.db.get_stats()},
@@ -954,7 +1091,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 return
             session["photos"] = []
             state.active_session_id = session["id"]
-            _schedule_sync_session(state, session)
             self._send_json(
                 HTTPStatus.CREATED,
                 {
@@ -1093,40 +1229,6 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 ceremony_subtitle=str(settings["ceremony_subtitle"]),
             )
 
-            drive_result: dict[str, Any] | None = None
-            drive_url = session.get("drive_url", "")
-            drive_folder_url = session.get("drive_folder_url", "")
-
-            upload_requested = bool(body.get("upload_to_drive", True))
-            webapp_url = str(settings.get("drive_webapp_url", "")).strip()
-            folder_id = str(settings.get("drive_folder_id", "")).strip() or DEFAULT_DRIVE_FOLDER_ID
-            if upload_requested:
-                safe_name = _safe_filename_part(student_name or student_id or f"Session_{session['session_number']}")
-                stamp = time.strftime("%H%M%S")
-                upload_name = f"IISPP_S{session['session_number']:03d}_{safe_name}_{template_id}_{stamp}.png"
-                extra_files: list[tuple[str, Path]] = []
-                if bool(settings.get("drive_upload_originals", False)):
-                    for idx, p in enumerate(session.get("photos", []), start=1):
-                        ext = Path(p["original_filename"]).suffix or ".png"
-                        extra_files.append(
-                            (
-                                f"shot_{idx:02d}_{p['id']}{ext}",
-                                state.paths.originals_dir / p["original_filename"],
-                            )
-                        )
-                drive_result = upload_session_to_drive(
-                    webapp_url=webapp_url,
-                    collage_path=state.paths.collages_dir / collage_filename,
-                    collage_filename=upload_name,
-                    folder_id=folder_id,
-                    session_folder=f"Session_{session['session_number']:03d}_{safe_name}",
-                    extra_files=extra_files if extra_files else None,
-                    passcode=str(settings.get("team_passcode", "")),
-                )
-                if drive_result.get("ok"):
-                    drive_url = str(drive_result.get("url") or "")
-                    drive_folder_url = str(drive_result.get("folder_url") or "")
-
             updated = state.db.update_session(
                 session_id,
                 {
@@ -1137,30 +1239,26 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                     "frame_theme": theme_id,
                     "selected_photo_ids": chosen_ids,
                     "collage_filename": collage_filename,
-                    "drive_url": drive_url,
-                    "drive_folder_url": drive_folder_url,
                     "status": "completed",
                 },
             )
             assert updated is not None
-            _schedule_sync_session(state, updated, state.paths.collages_dir / collage_filename)
             enriched = _enrich_session(updated, self._lan_base_url())
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "session": enriched,
-                    "drive_result": drive_result,
                     "stats": state.db.get_stats(),
                 },
             )
 
-        def _handle_share_page(self, session_id: str) -> None:
-            """Mobile-friendly local Wi-Fi download page for a session's framed photo & shots."""
-            session = state.db.get_session(session_id)
+        def _handle_share_page(self, share_token: str) -> None:
+            """Passwordless mobile-friendly download page for a session's framed photo & shots."""
+            session = state.db.get_session_by_share_token(share_token)
             if not session:
                 self._send_bytes(
                     HTTPStatus.NOT_FOUND,
-                    b"<h1>Session not found</h1>",
+                    b"<h1>Photo link not found</h1>",
                     "text/html; charset=utf-8",
                 )
                 return
@@ -1168,11 +1266,12 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             settings = state.db.get_settings()
             title = html.escape(str(settings.get("ceremony_title", "IISPP Graduation Ceremony")))
             label = html.escape(session["student_name"] or session["label"] or f"Session #{session['session_number']}")
+            tok = quote(share_token, safe="")
             collage_file = session.get("collage_filename") or ""
             collage_block = ""
             if collage_file:
-                dl_url = f"/media/collages/{quote(collage_file)}?download=1"
-                img_url = f"/media/collages/{quote(collage_file)}"
+                dl_url = f"/media/share/{tok}/collage?download=1"
+                img_url = f"/media/share/{tok}/collage"
                 collage_block = (
                     f'<div class="card">'
                     f'<img class="hero" src="{img_url}" alt="Framed photo" />'
@@ -1181,14 +1280,20 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 )
 
             shots_html = []
-            for idx, p in enumerate(session.get("photos", []), start=1):
-                orig = f"/media/originals/{quote(p['original_filename'])}"
-                thumb = f"/media/thumbs/{quote(p['thumb_filename'])}"
-                shots_html.append(
-                    f'<a class="shot" href="{orig}?download=1" download>'
-                    f'<img src="{thumb}" alt="Shot {idx}" />'
-                    f'<span>Save #{idx}</span></a>'
-                )
+            if bool(settings.get("share_include_originals", True)):
+                for idx, p in enumerate(session.get("photos", []), start=1):
+                    pid = quote(p["id"], safe="")
+                    orig = f"/media/share/{tok}/photo/{pid}"
+                    shots_html.append(
+                        f'<a class="shot" href="{orig}?download=1" download>'
+                        f'<img src="{orig}" alt="Shot {idx}" loading="lazy" />'
+                        f'<span>Save #{idx}</span></a>'
+                    )
+            shots_section = (
+                f'<h2>Individual Shots ({len(shots_html)})</h2><div class="grid">{"".join(shots_html)}</div>'
+                if shots_html
+                else ""
+            )
 
             page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1219,8 +1324,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
       <p>{title}</p>
     </header>
     {collage_block}
-    <h2>Individual Shots ({len(shots_html)})</h2>
-    <div class="grid">{"".join(shots_html)}</div>
+    {shots_section}
   </div>
 </body>
 </html>"""
@@ -1268,7 +1372,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
-            _schedule_sync_photo(state, str(body.get("session_id") or state.active_session_id), photo)
+            sess = state.db.get_session(str(body.get("session_id") or state.active_session_id))
+            if sess:
+                _push_photo_to_cloud(state, sess, photo)
             self._send_json(
                 HTTPStatus.CREATED,
                 {
@@ -1311,7 +1417,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
-            _schedule_sync_photo(state, str(body.get("session_id") or state.active_session_id), photo)
+            sess = state.db.get_session(str(body.get("session_id") or state.active_session_id))
+            if sess:
+                _push_photo_to_cloud(state, sess, photo)
             self._send_json(
                 HTTPStatus.CREATED,
                 {
@@ -1369,7 +1477,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                             "auto_print": False,
                         },
                     )
-                    _schedule_sync_photo(state, session["id"], photo)
+                    _push_photo_to_cloud(state, session, photo)
                     emit_event(
                         state,
                         {

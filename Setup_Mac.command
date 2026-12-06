@@ -12,8 +12,8 @@ if ! command -v brew >/dev/null 2>&1; then
   export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 fi
 
-echo "Installing Python, gphoto2, qrencode, and rclone..."
-brew install python gphoto2 qrencode rclone
+echo "Installing Python, gphoto2, and qrencode..."
+brew install python gphoto2 qrencode
 
 PYTHON_BIN="$(brew --prefix python)/bin/python3"
 if [ ! -x "$PYTHON_BIN" ]; then
@@ -31,6 +31,6 @@ ln -sf "$SCRIPT_DIR/Start_Photo_Booth.command" "$HOME/Desktop/Start Photo Booth.
 echo ""
 echo "Setup complete!"
 echo "1. Double-click 'Start Photo Booth.command' on your Desktop to launch."
-echo "2. Open Settings in the booth app to connect Google Drive."
+echo "2. Unlock the booth using your team password (default: 123456)."
 echo "3. Plug in the Canon camera via USB and test a shot before the event."
 read -r -p "Press Enter to close..."

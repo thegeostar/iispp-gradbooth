@@ -16,6 +16,12 @@ DEPARTMENTS: tuple[str, ...] = (
     "Political Science and Public Policy",
 )
 
+DEFAULT_TEAM_PASSWORD: str = (
+    os.environ.get("GRADBOOTH_TEAM_PASSWORD")
+    or os.environ.get("TEAM_PASSWORD")
+    or "123456"
+)
+
 DEFAULT_SETTINGS: dict[str, object] = {
     "ceremony_title": "IISPP Graduation Ceremony 2026",
     "ceremony_subtitle": "Institute for International Studies and Public Policy",
@@ -28,11 +34,8 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "copies": 1,
     "capture_mode": "canon",
     "countdown_seconds": 3,
-    "drive_webapp_url": "",
-    "drive_folder_id": "1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg",
-    "drive_upload_originals": False,
-    "team_passcode": "",
-    "team_sync_enabled": True,
+    "share_include_originals": True,
+    "cloud_sync_url": "",
 }
 
 FRAME_TEMPLATES: dict[str, dict[str, object]] = {

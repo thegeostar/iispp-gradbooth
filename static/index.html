@@ -8,6 +8,25 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Team Password Gate (blocks random visitors from viewing team photos) -->
+  <div id="team-login-screen" class="login-screen">
+    <div class="login-card">
+      <img src="./iispp-logo.png" alt="IISPP" class="login-logo" />
+      <h1>IISPP GradBooth</h1>
+      <p class="meta-text">Enter the team password to open the booth and synced photos.</p>
+      <form id="form-team-login" class="stack-form">
+        <div class="field-row">
+          <label for="login-password">Team password</label>
+          <input id="login-password" type="password" placeholder="Enter team password" required autocomplete="current-password" />
+        </div>
+        <p id="login-error" class="meta-error hidden"></p>
+        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-lg">Unlock Booth</button>
+      </form>
+      <p class="login-footnote">Seniors scan their session QR code directly without needing a password.</p>
+    </div>
+  </div>
+
+  <div id="app-shell" class="hidden">
   <header class="topbar">
     <div class="brand">
       <img src="./iispp-logo.png" alt="IISPP" class="brand-logo" />
@@ -26,23 +45,23 @@
     </nav>
 
     <div class="header-actions">
-      <button id="btn-sync-now" class="status-btn hidden" title="Sync photos &amp; sessions across team laptops">
-        <span id="dot-sync" class="status-dot warn"></span>
-        <span id="label-sync">Team Sync</span>
+      <button id="btn-sync-now" class="status-btn" title="Sync latest photos across team laptops">
+        <span id="dot-sync" class="status-dot ok"></span>
+        <span id="label-sync">Synced</span>
       </button>
       <button id="btn-refresh-devices" class="status-btn" title="Refresh camera connection">
         <span id="dot-camera" class="status-dot warn"></span>
         <span id="label-camera">Checking camera</span>
       </button>
-      <button id="btn-drive-status" class="status-btn" title="Google Drive connection">
-        <span id="dot-drive" class="status-dot warn"></span>
-        <span id="label-drive">Connect Google Drive</span>
-      </button>
       <button id="btn-open-settings" class="btn btn-secondary btn-sm">Settings</button>
+      <button id="btn-lock-booth" class="btn btn-ghost btn-sm" title="Lock booth">Lock</button>
     </div>
   </header>
 
   <main class="container">
+    <div id="db-warning-banner" class="setup-guide hidden" style="margin-bottom:12px;">
+      <strong>Database not connected:</strong> Add a free Neon Postgres database in Vercel &rarr; Storage &rarr; Create Database, then redeploy.
+    </div>
     <!-- TAB 1: BOOTH -->
     <section id="tab-capture" class="tab-panel active">
       <div class="booth-shell">
@@ -178,7 +197,7 @@
               <div class="studio-preview-actions">
                 <button id="btn-back-to-shoot" class="btn btn-secondary" type="button">&larr; Take more shots</button>
                 <button id="btn-generate-qr" class="btn btn-primary btn-lg" type="button">
-                  Finish &amp; Upload to Google Drive (QR)
+                  Save Frame &amp; Show QR
                 </button>
               </div>
             </div>
@@ -225,8 +244,8 @@
           </select>
         </div>
         <div class="toolbar-right">
-          <button id="btn-export-csv" class="btn btn-secondary btn-sm" type="button">Export CSV</button>
-          <button id="btn-export-zip" class="btn btn-primary btn-sm" type="button">Export ZIP</button>
+          <a href="./api/export/csv" class="btn btn-secondary btn-sm">Export CSV</a>
+          <a href="./api/export/zip" class="btn btn-primary btn-sm">Export ZIP</a>
         </div>
       </div>
 
@@ -274,6 +293,7 @@
       </div>
     </section>
   </main>
+  </div>
 
   <!-- QR Share Modal -->
   <div id="modal-qr" class="modal-backdrop hidden" role="dialog" aria-modal="true">
@@ -281,7 +301,7 @@
       <div class="modal-header">
         <div>
           <h3 id="qr-modal-title">Scan QR to download photo</h3>
-          <p id="qr-modal-sub" class="meta-text">Point phone camera at the QR code</p>
+          <p id="qr-modal-sub" class="meta-text">Point phone camera at the QR code (no password required)</p>
         </div>
         <button class="btn btn-ghost btn-sm modal-close" data-close="modal-qr" type="button">Close</button>
       </div>
@@ -290,17 +310,15 @@
           <img id="qr-collage-img" alt="Final framed photo" />
         </div>
         <div class="qr-code-panel">
-          <span id="qr-source-badge" class="qr-badge">Google Drive QR</span>
+          <span id="qr-source-badge" class="qr-badge">Scan QR to Download (No Password Needed)</span>
           <div id="qr-svg-wrap" class="qr-svg-wrap">
             <img id="qr-code-img" alt="Download QR code" />
           </div>
           <p id="qr-share-url-text" class="qr-url-text"></p>
           <p id="qr-drive-note" class="meta-text qr-note hidden"></p>
           <div class="qr-actions">
-            <button id="btn-qr-connect-drive" class="btn btn-primary btn-sm hidden" type="button">Connect Google Drive</button>
-            <button id="btn-reupload-drive" class="btn btn-primary btn-sm hidden" type="button">Upload to Drive &amp; Show QR</button>
-            <button id="btn-copy-share-url" class="btn btn-secondary btn-sm" type="button">Copy Drive link</button>
-            <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save PNG</a>
+            <button id="btn-copy-share-url" class="btn btn-secondary btn-sm" type="button">Copy Photo Link</button>
+            <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save Photo</a>
           </div>
           <button id="btn-qr-next-senior" class="btn btn-primary btn-lg qr-next-btn" type="button">
             Next Senior (New Session)
@@ -314,7 +332,7 @@
   <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal modal-wide">
       <div class="modal-header">
-        <h3>Booth &amp; Google Drive settings</h3>
+        <h3>Booth Settings</h3>
         <button class="btn btn-ghost btn-sm modal-close" data-close="modal-settings" type="button">Close</button>
       </div>
       <form id="form-settings" class="modal-body stack-form">
@@ -348,70 +366,31 @@
           </div>
         </div>
 
+        <label class="check-label">
+          <input id="set-share-include-originals" type="checkbox" checked />
+          <span>Include individual shots on the senior's QR download page</span>
+        </label>
+
+        <div id="local-cloud-sync-row" class="field-row hidden">
+          <label for="set-cloud-sync-url">Cloud Booth URL (optional — push local Canon USB shots to hosted website)</label>
+          <input id="set-cloud-sync-url" type="url" placeholder="https://your-booth.vercel.app" />
+        </div>
+
         <hr class="divider" />
 
-        <div class="drive-settings-box">
-          <div class="section-header">
-            <h4>Google Drive Upload &amp; Team Photo Sync</h4>
+        <details class="setup-guide">
+          <summary>Canon Camera Setup (Windows / macOS / Linux)</summary>
+          <div class="meta-text" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
+            <p><strong>1. Physical Shutter Auto-Import (Windows &amp; macOS):</strong> Open Canon EOS Utility (save shots to a computer folder), then click <strong>Watch folder</strong> in the Booth bar and pick that folder. Every shutter click imports automatically.</p>
+            <p><strong>2. Live View in Browser (Windows &amp; macOS):</strong> Install Canon EOS Webcam Utility, then choose <strong>Webcam</strong> in the Booth source selector.</p>
+            <p><strong>3. Local Canon USB Bridge (optional):</strong> If running <code>Start_Photo_Booth.command</code> / <code>.bat</code> / <code>python3 app.py</code> on this laptop, connect below:</p>
             <div class="btn-group">
-              <button id="btn-connect-drive" class="btn btn-primary btn-sm" type="button">Connect Google Drive</button>
-              <button id="btn-test-drive" class="btn btn-secondary btn-sm" type="button">Test connection</button>
+              <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" style="flex:1;" />
+              <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check local bridge</button>
             </div>
+            <span id="bridge-status-text" class="meta-text"></span>
           </div>
-          <p class="meta-text">
-            Uploads each senior's finished framed photo into your <strong>gradbooth</strong> Google Drive folder (for 4G/5G QR) and privately syncs shots across your team's laptops.
-          </p>
-          <div id="drive-auth-banner" class="setup-guide hidden">
-            <p id="drive-auth-msg" class="meta-text"></p>
-            <a id="drive-auth-link" href="#" target="_blank" rel="noopener" class="btn btn-primary btn-sm hidden">Open Google Sign-In</a>
-          </div>
-          <div class="grid-2">
-            <div class="field-row">
-              <label for="set-drive-webapp-url">Google Apps Script Web App URL (required for website sync &amp; Drive QR)</label>
-              <input id="set-drive-webapp-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
-            </div>
-            <div class="field-row">
-              <label for="set-drive-folder-id">Google Drive Folder ID ("gradbooth" folder)</label>
-              <input id="set-drive-folder-id" type="text" value="1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" placeholder="1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" />
-            </div>
-          </div>
-          <div class="grid-2" style="margin-top:8px;">
-            <div class="field-row">
-              <label for="set-team-passcode">Team passcode (optional — matches TEAM_PASSCODE in Apps Script)</label>
-              <input id="set-team-passcode" type="password" placeholder="Leave blank if no passcode" autocomplete="off" />
-            </div>
-            <div class="field-row" style="justify-content:flex-end;">
-              <label class="check-label">
-                <input id="set-team-sync-enabled" type="checkbox" checked />
-                <span>Sync photos &amp; sessions across team laptops</span>
-              </label>
-              <label class="check-label">
-                <input id="set-drive-upload-originals" type="checkbox" />
-                <span>Also upload individual shots into QR subfolder</span>
-              </label>
-            </div>
-          </div>
-          <div class="btn-group" style="margin-top:8px;">
-            <button id="btn-copy-apps-script" class="btn btn-secondary btn-sm" type="button">Copy Apps Script</button>
-            <button id="btn-copy-team-link" class="btn btn-secondary btn-sm" type="button">Copy Team Link</button>
-            <a href="https://drive.google.com/drive/folders/1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Open gradbooth folder</a>
-          </div>
-          <p id="drive-test-result" class="meta-text hidden"></p>
-
-          <details class="setup-guide">
-            <summary>Canon Camera Setup (Windows / macOS / Linux)</summary>
-            <div class="meta-text" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
-              <p><strong>1. Physical Shutter Auto-Import (Windows &amp; macOS):</strong> Open Canon EOS Utility (save shots to a computer folder), then click <strong>Watch folder</strong> in the Booth bar and pick that folder. Every shutter click imports automatically.</p>
-              <p><strong>2. Live View in Browser (Windows &amp; macOS):</strong> Install Canon EOS Webcam Utility, then choose <strong>Webcam</strong> in the Booth source selector.</p>
-              <p><strong>3. Local Canon USB Bridge (optional):</strong> If running <code>Start_Photo_Booth.command</code> / <code>.bat</code> / <code>python3 app.py</code> on this laptop, connect below:</p>
-              <div class="btn-group">
-                <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" style="flex:1;" />
-                <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check local bridge</button>
-              </div>
-              <span id="bridge-status-text" class="meta-text"></span>
-            </div>
-          </details>
-        </div>
+        </details>
 
         <div class="modal-actions">
           <button type="submit" class="btn btn-primary">Save settings</button>
@@ -438,35 +417,10 @@
     </div>
   </div>
 
-  <!-- Team Passcode Unlock Modal -->
-  <div id="modal-team-lock" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal">
-      <div class="modal-header">
-        <h3>Team Folder Locked</h3>
-        <button class="btn btn-ghost btn-sm modal-close" data-close="modal-team-lock" type="button">Close</button>
-      </div>
-      <form id="form-team-lock" class="modal-body stack-form">
-        <p class="meta-text">Enter the team passcode to sync and view shared photos across team laptops.</p>
-        <div class="field-row">
-          <label for="input-team-lock-passcode">Team passcode</label>
-          <input id="input-team-lock-passcode" type="password" placeholder="Enter passcode" required autocomplete="off" />
-        </div>
-        <label class="check-label">
-          <input id="check-remember-passcode" type="checkbox" checked />
-          <span>Remember passcode on this laptop</span>
-        </label>
-        <p id="team-lock-error" class="meta-error hidden"></p>
-        <div class="modal-actions">
-          <button type="submit" class="btn btn-primary">Unlock &amp; Sync</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="./qrcode.js"></script>
-  <script src="./standalone.js"></script>
-  <script src="./app.js"></script>
+  <script defer src="./qrcode.js"></script>
+  <script defer src="./standalone.js"></script>
+  <script defer src="./app.js"></script>
 </body>
 </html>

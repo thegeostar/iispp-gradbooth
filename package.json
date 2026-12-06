@@ -1,0 +1,12 @@
+{
+  "name": "iispp-gradbooth",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"const fs=require('fs');fs.rmSync('public',{recursive:true,force:true});fs.cpSync('static','public',{recursive:true});\"",
+    "test": "node test_vercel_api.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

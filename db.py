@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -91,6 +92,7 @@ class Database:
                     collage_filename TEXT DEFAULT '',
                     drive_url TEXT DEFAULT '',
                     drive_folder_url TEXT DEFAULT '',
+                    share_token TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
                     FOREIGN KEY(graduate_id) REFERENCES graduates(id) ON DELETE SET NULL
                 );
@@ -135,6 +137,24 @@ class Database:
                 conn.execute("ALTER TABLE photos ADD COLUMN session_id TEXT DEFAULT ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_session_id ON photos(session_id)")
 
+            sess_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "share_token" not in sess_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN share_token TEXT DEFAULT ''")
+            missing_tokens = conn.execute(
+                "SELECT id FROM sessions WHERE trim(COALESCE(share_token, '')) = ''"
+            ).fetchall()
+            for r in missing_tokens:
+                conn.execute(
+                    "UPDATE sessions SET share_token = ? WHERE id = ?",
+                    (secrets.token_hex(12), r["id"]),
+                )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_share_token ON sessions(share_token)"
+            )
+
             for key, value in DEFAULT_SETTINGS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
@@ -163,7 +183,7 @@ class Database:
         for key, value in patch.items():
             if key not in allowed:
                 continue
-            if key in {"frame_enabled", "auto_print", "drive_upload_originals", "team_sync_enabled"}:
+            if key in {"frame_enabled", "auto_print", "share_include_originals"}:
                 updates[key] = bool(value)
             elif key == "frame_template":
                 updates[key] = value if value in FRAME_TEMPLATES else "grid_6"
@@ -361,13 +381,14 @@ class Database:
             ).fetchone()
             next_num = int(max_row["max_num"]) + 1
             label = str(record.get("label", "")).strip() or student_name or f"Session #{next_num}"
+            share_token = str(record.get("share_token") or "").strip() or secrets.token_hex(12)
             conn.execute(
                 """
                 INSERT INTO sessions (
                     id, session_number, label, graduate_id, student_id, student_name,
                     department, status, frame_template, frame_theme, selected_photo_ids,
-                    collage_filename, drive_url, drive_folder_url, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    collage_filename, drive_url, drive_folder_url, share_token, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record["id"],
@@ -384,6 +405,7 @@ class Database:
                     str(record.get("collage_filename") or ""),
                     str(record.get("drive_url") or ""),
                     str(record.get("drive_folder_url") or ""),
+                    share_token,
                     now,
                 ),
             )
@@ -391,6 +413,26 @@ class Database:
                 "SELECT * FROM sessions WHERE id = ?", (record["id"],)
             ).fetchone()
         return self._row_to_session(row)
+
+    def get_session_by_share_token(self, share_token: str) -> dict[str, Any] | None:
+        """Fetch a single session with its photos strictly by public share_token."""
+        token = share_token.strip()
+        if not token:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE share_token = ?", (token,)
+            ).fetchone()
+            if not row:
+                return None
+            photo_rows = conn.execute(
+                "SELECT * FROM photos WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
+                (row["id"],),
+            ).fetchall()
+        session = self._row_to_session(row)
+        session["photos"] = [self._row_to_photo(r) for r in photo_rows]
+        session["photo_count"] = len(session["photos"])
+        return session
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         """Fetch a single session with its photos."""
@@ -885,7 +927,7 @@ class Database:
                 """
                 SELECT
                     COUNT(*) AS total_sessions,
-                    COALESCE(SUM(CASE WHEN trim(drive_url) != '' THEN 1 ELSE 0 END), 0) AS shared_sessions,
+                    COALESCE(SUM(CASE WHEN trim(collage_filename) != '' THEN 1 ELSE 0 END), 0) AS shared_sessions,
                     COALESCE(SUM(CASE WHEN trim(collage_filename) != '' THEN 1 ELSE 0 END), 0) AS framed_sessions
                 FROM sessions
                 """

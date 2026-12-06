@@ -9,11 +9,10 @@ import json
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
-
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from PIL import Image
 
@@ -30,9 +29,29 @@ from camera import (
     short_camera_label,
 )
 from config import FRAME_TEMPLATES, FRAME_THEMES
-from drive import _drive_view_url_from_link
 from imaging import build_collage_image
 from qr import render_qr_svg
+
+AUTH_HDR = {"X-Team-Password": "123456"}
+
+
+def _req(url: str, body: dict | None = None, method: str | None = None, auth: bool = True) -> urllib.request.Request:
+    headers: dict[str, str] = {}
+    if auth:
+        headers.update(AUTH_HDR)
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8")
+    return urllib.request.Request(url, data=data, headers=headers, method=method)
+
+
+def _expect_401(req: urllib.request.Request) -> None:
+    try:
+        urllib.request.urlopen(req)
+        raise AssertionError(f"Expected 401 for {req.full_url}")
+    except urllib.error.HTTPError as err:
+        assert err.code == 401, (req.full_url, err.code)
 
 
 def check_dual_camera_parsing() -> None:
@@ -58,18 +77,26 @@ def check_http_flow() -> None:
         thread.start()
         try:
             base = f"http://127.0.0.1:{port}"
-            with urllib.request.urlopen(f"{base}/api/status") as r:
+            # Verify protected endpoints reject unauthenticated requests
+            _expect_401(_req(f"{base}/api/status", auth=False))
+            _expect_401(_req(f"{base}/api/sessions", auth=False))
+
+            # Verify /api/auth/me and login flow (wrong password -> 401, 123456 -> cookie)
+            with urllib.request.urlopen(f"{base}/api/auth/me") as r:
+                me = json.loads(r.read())
+            assert me["authenticated"] is False and me["backend"] == "local-sqlite"
+            _expect_401(_req(f"{base}/api/auth/login", {"password": "wrong"}, method="POST", auth=False))
+            with urllib.request.urlopen(_req(f"{base}/api/auth/login", {"password": "123456"}, method="POST", auth=False)) as r:
+                login_data = json.loads(r.read())
+                assert login_data["ok"] is True
+                assert "gradbooth_team=" in (r.headers.get("Set-Cookie") or "")
+
+            with urllib.request.urlopen(_req(f"{base}/api/status")) as r:
                 status = json.loads(r.read())
             assert status["settings"]["countdown_seconds"] == 3
 
             # Update countdown_seconds setting
-            req = urllib.request.Request(
-                f"{base}/api/settings",
-                data=json.dumps({"countdown_seconds": 5}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="PATCH",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/settings", {"countdown_seconds": 5}, method="PATCH")) as r:
                 updated = json.loads(r.read())
             assert updated["settings"]["countdown_seconds"] == 5
 
@@ -77,13 +104,7 @@ def check_http_flow() -> None:
             buf = io.BytesIO()
             Image.new("RGB", (600, 900), (120, 40, 60)).save(buf, format="JPEG")
             b64 = base64.b64encode(buf.getvalue()).decode()
-            req = urllib.request.Request(
-                f"{base}/api/capture/upload",
-                data=json.dumps({"image_data": b64, "source": "upload"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/capture/upload", {"image_data": b64, "source": "upload"}, method="POST")) as r:
                 created = json.loads(r.read())
             assert created["photo"]["id"].startswith("GB-")
             assert created["stats"]["total_photos"] == 1
@@ -93,22 +114,17 @@ def check_http_flow() -> None:
             assert photo["print_filename"].endswith(".png"), photo
             assert not (Path(tmp) / "print" / photo["print_filename"]).exists()
 
-            with urllib.request.urlopen(f"{base}{photo['original_url']}") as r:
+            _expect_401(_req(f"{base}{photo['original_url']}", auth=False))
+            with urllib.request.urlopen(_req(f"{base}{photo['original_url']}")) as r:
                 assert r.headers.get("Content-Type") == "image/png"
                 assert "immutable" in (r.headers.get("Cache-Control") or "")
                 assert Image.open(io.BytesIO(r.read())).format == "PNG"
 
             # Patch photo metadata to trigger regenerate_print_file and verify PNG print output
-            req = urllib.request.Request(
-                f"{base}/api/photos/{photo['id']}",
-                data=json.dumps({"student_name": "Test Graduate"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="PATCH",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/photos/{photo['id']}", {"student_name": "Test Graduate"}, method="PATCH")) as r:
                 patched = json.loads(r.read())["photo"]
             assert (Path(tmp) / "print" / patched["print_filename"]).is_file()
-            with urllib.request.urlopen(f"{base}{patched['print_url']}") as r:
+            with urllib.request.urlopen(_req(f"{base}{patched['print_url']}")) as r:
                 assert r.headers.get("Content-Type") == "image/png"
                 assert Image.open(io.BytesIO(r.read())).format == "PNG"
 
@@ -118,7 +134,7 @@ def check_http_flow() -> None:
                 Path(tmp) / "originals" / legacy_name,
                 format="JPEG",
             )
-            with urllib.request.urlopen(f"{base}/media/originals/{legacy_name}") as r:
+            with urllib.request.urlopen(_req(f"{base}/media/originals/{legacy_name}")) as r:
                 assert r.headers.get("Content-Type") == "image/jpeg"
                 assert Image.open(io.BytesIO(r.read())).format == "JPEG"
         finally:
@@ -142,7 +158,7 @@ def check_live_stream_endpoint() -> None:
                 yield sample_jpg
 
             state.camera.iter_live_frames = fake_iter_live_frames  # type: ignore[method-assign]
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/camera/live") as r:
+            with urllib.request.urlopen(_req(f"http://127.0.0.1:{port}/api/camera/live")) as r:
                 ct = r.headers.get("Content-Type", "")
                 assert "multipart/x-mixed-replace" in ct, ct
                 body = r.read()
@@ -168,54 +184,11 @@ def check_collages_and_qr() -> None:
         img = build_collage_image(sample_imgs[:6], template_id="grid_6", theme_id=theme_id, scale=0.5)
         assert img.width == 600 and img.height == 900
 
-    svg = render_qr_svg("https://drive.google.com/file/d/abc123/view")
+    svg = render_qr_svg("https://iispp.vercel.app/share/abc123def456")
     assert svg.startswith(b"<svg") and b"<rect" in svg
-    assert _drive_view_url_from_link("https://drive.google.com/open?id=xyz99") == "https://drive.google.com/file/d/xyz99/view?usp=sharing"
-    assert _drive_view_url_from_link("https://drive.google.com/file/d/abc123/view?usp=drivesdk") == "https://drive.google.com/file/d/abc123/view?usp=sharing"
 
 
-def check_sessions_and_drive_flow() -> None:
-    sync_calls: list[str] = []
-
-    # Spin up a mock Google Apps Script Drive + Sync endpoint
-    class MockDriveHandler(BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
-            pass
-
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length).decode())
-            action = body.get("action", "upload")
-            if body.get("passcode") == "WRONG":
-                out = {"ok": False, "auth_required": True, "error": "Team passcode required or incorrect."}
-            elif action == "ping":
-                out = {"ok": True, "folder_name": "IISPP GradBooth 2026", "sync_supported": True}
-            elif action in {"sync_push_session", "sync_push_photo", "sync_delete_photo", "sync_delete_session"}:
-                sync_calls.append(action)
-                out = {"ok": True, "revision": len(sync_calls)}
-            else:
-                files = body.get("files", [])
-                assert len(files) >= 1
-                for item in files:
-                    assert item["filename"].endswith(".png"), item
-                    assert item["mime_type"] == "image/png", item
-                out = {
-                    "ok": True,
-                    "url": "https://drive.google.com/file/d/mock123/view?usp=sharing",
-                    "file_url": "https://drive.google.com/file/d/mock123/view?usp=sharing",
-                }
-            raw = json.dumps(out).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
-
-    mock_drive = HTTPServer(("127.0.0.1", 0), MockDriveHandler)
-    drive_url = f"http://127.0.0.1:{mock_drive.server_address[1]}/exec"
-    drive_thread = threading.Thread(target=mock_drive.serve_forever, daemon=True)
-    drive_thread.start()
-
+def check_sessions_and_passwordless_share_flow() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         server, _ = create_server(host="127.0.0.1", port=0, data_dir=Path(tmp))
         port = server.server_address[1]
@@ -223,36 +196,12 @@ def check_sessions_and_drive_flow() -> None:
         thread.start()
         try:
             base = f"http://127.0.0.1:{port}"
-            # Configure Drive URL
-            req = urllib.request.Request(
-                f"{base}/api/settings",
-                data=json.dumps({"drive_webapp_url": drive_url}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="PATCH",
-            )
-            with urllib.request.urlopen(req) as r:
-                assert json.loads(r.read())["settings"]["drive_webapp_url"] == drive_url
-
-            # Test Drive ping
-            req = urllib.request.Request(
-                f"{base}/api/drive/test",
-                data=b"{}",
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
-                assert json.loads(r.read())["ok"] is True
-
             # Create a session cluster
-            req = urllib.request.Request(
-                f"{base}/api/sessions",
-                data=json.dumps({"student_name": "Dara Sok", "frame_template": "grid_8"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/sessions", {"student_name": "Dara Sok", "frame_template": "grid_8"}, method="POST")) as r:
                 session = json.loads(r.read())["session"]
             sid = session["id"]
+            token = session["share_token"]
+            assert len(token) == 24, token
 
             # Upload 6 shots into the session
             photo_ids = []
@@ -260,46 +209,37 @@ def check_sessions_and_drive_flow() -> None:
                 buf = io.BytesIO()
                 Image.new("RGB", (400, 300), (30 * i, 90, 150)).save(buf, format="JPEG")
                 b64 = base64.b64encode(buf.getvalue()).decode()
-                req = urllib.request.Request(
-                    f"{base}/api/capture/upload",
-                    data=json.dumps({"session_id": sid, "image_data": b64, "source": "upload"}).encode(),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req) as r:
+                with urllib.request.urlopen(_req(f"{base}/api/capture/upload", {"session_id": sid, "image_data": b64, "source": "upload"}, method="POST")) as r:
                     photo_ids.append(json.loads(r.read())["photo"]["id"])
 
             # Live preview endpoint
-            with urllib.request.urlopen(f"{base}/api/sessions/{sid}/preview?template=grid_6&theme=iispp_maroon") as r:
+            with urllib.request.urlopen(_req(f"{base}/api/sessions/{sid}/preview?template=grid_6&theme=iispp_maroon")) as r:
                 assert r.headers.get("Content-Type") == "image/png"
                 im = Image.open(io.BytesIO(r.read()))
                 assert im.format == "PNG"
                 assert im.width > 0 and im.height > 0
 
-            # Build final 6-photo collage + upload to Drive
-            req = urllib.request.Request(
+            # Build final 6-photo collage -> produces passwordless /share/<token>
+            with urllib.request.urlopen(_req(
                 f"{base}/api/sessions/{sid}/collage",
-                data=json.dumps({
+                {
                     "frame_template": "grid_6",
                     "frame_theme": "midnight_navy",
                     "selected_photo_ids": photo_ids,
-                    "upload_to_drive": True,
-                }).encode(),
-                headers={"Content-Type": "application/json"},
+                },
                 method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            )) as r:
                 res = json.loads(r.read())
-            assert res["session"]["share_source"] == "drive"
-            assert "mock123" in res["session"]["share_url"]
+            assert res["session"]["share_source"] == "database"
+            assert f"/share/{token}" in res["session"]["share_url"]
             assert res["session"]["collage_url"].startswith("/media/collages/")
-            assert ".png" in res["session"]["collage_url"]
-            with urllib.request.urlopen(f"{base}{res['session']['collage_url']}") as r:
+
+            with urllib.request.urlopen(_req(f"{base}{res['session']['collage_url']}")) as r:
                 assert r.headers.get("Content-Type") == "image/png"
                 assert Image.open(io.BytesIO(r.read())).format == "PNG"
 
-            # Verify ZIP export uses .png extensions
-            with urllib.request.urlopen(f"{base}/api/export/zip") as r:
+            # Verify ZIP export
+            with urllib.request.urlopen(_req(f"{base}/api/export/zip")) as r:
                 assert r.headers.get("Content-Type") == "application/zip"
                 with zipfile.ZipFile(io.BytesIO(r.read())) as zf:
                     names = zf.namelist()
@@ -308,18 +248,20 @@ def check_sessions_and_drive_flow() -> None:
                     assert len(orig_names) == 6 and all(n.endswith(".png") for n in orig_names), orig_names
                     assert len(print_names) == 6 and all(n.endswith(".png") for n in print_names), print_names
 
-            # Fetch SVG QR code and local Wi-Fi share page
+            # Public passwordless QR + share page + share media (NO auth header!)
             with urllib.request.urlopen(f"{base}{res['session']['qr_url']}") as r:
                 assert "image/svg+xml" in r.headers.get("Content-Type", "")
                 assert b"<svg" in r.read()
-            with urllib.request.urlopen(f"{base}/share/{sid}") as r:
+            with urllib.request.urlopen(f"{base}/share/{token}") as r:
                 page = r.read().decode()
                 assert "Dara Sok" in page and "Download Framed Photo" in page
+            with urllib.request.urlopen(f"{base}/media/share/{token}/collage") as r:
+                assert r.headers.get("Content-Type") == "image/png"
+            with urllib.request.urlopen(f"{base}/media/share/{token}/photo/{photo_ids[0]}") as r:
+                assert r.headers.get("Content-Type") == "image/png"
         finally:
             server.shutdown()
             server.server_close()
-            mock_drive.shutdown()
-            mock_drive.server_close()
 
 
 def check_physical_shutter_and_sse() -> None:
@@ -330,26 +272,15 @@ def check_physical_shutter_and_sse() -> None:
         thread.start()
         try:
             base = f"http://127.0.0.1:{port}"
-            # Verify default Google Drive folder ID is pre-configured
-            with urllib.request.urlopen(f"{base}/api/status") as r:
-                st = json.loads(r.read())
-            assert st["settings"]["drive_folder_id"] == "1kwv2WlUzd9XuS1pSTGbAPFhB-vaS4QGg"
-
             # Create and activate a session
-            req = urllib.request.Request(
-                f"{base}/api/sessions",
-                data=json.dumps({"student_name": "Shutter Test"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/sessions", {"student_name": "Shutter Test"}, method="POST")) as r:
                 sid = json.loads(r.read())["session"]["id"]
 
             # Connect SSE client in background
             received: list[dict] = []
 
             def read_sse() -> None:
-                with urllib.request.urlopen(f"{base}/api/events", timeout=5) as r:
+                with urllib.request.urlopen(_req(f"{base}/api/events"), timeout=5) as r:
                     for raw_line in r:
                         line = raw_line.decode("utf-8", errors="replace").strip()
                         if line.startswith("data: "):
@@ -358,7 +289,6 @@ def check_physical_shutter_and_sse() -> None:
 
             sse_thread = threading.Thread(target=read_sse, daemon=True)
             sse_thread.start()
-            import time
             time.sleep(0.15)
 
             # Simulate camera physical shutter event callback
@@ -374,7 +304,7 @@ def check_physical_shutter_and_sse() -> None:
             assert received[0]["photo"]["source"] == "Canon M50 (Shutter)"
 
             # Verify session now contains the camera-shutter photo
-            with urllib.request.urlopen(f"{base}/api/sessions/{sid}") as r:
+            with urllib.request.urlopen(_req(f"{base}/api/sessions/{sid}")) as r:
                 sess = json.loads(r.read())["session"]
             assert sess["photo_count"] == 1
         finally:
@@ -545,22 +475,16 @@ def check_folder_watch_and_cors() -> None:
                 assert r.headers.get("Access-Control-Allow-Origin") == "*"
                 assert r.headers.get("Access-Control-Allow-Private-Network") == "true"
 
-            with urllib.request.urlopen(f"{base}/api/status") as r:
+            with urllib.request.urlopen(_req(f"{base}/api/status")) as r:
                 assert r.headers.get("Access-Control-Allow-Origin") == "*"
 
-            req = urllib.request.Request(
-                f"{base}/api/sessions",
-                data=json.dumps({"student_name": "Folder Watch"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/sessions", {"student_name": "Folder Watch"}, method="POST")) as r:
                 sid = json.loads(r.read())["session"]["id"]
 
             received: list[dict] = []
 
             def read_sse() -> None:
-                with urllib.request.urlopen(f"{base}/api/events", timeout=5) as r:
+                with urllib.request.urlopen(_req(f"{base}/api/events"), timeout=5) as r:
                     for raw_line in r:
                         line = raw_line.decode("utf-8", errors="replace").strip()
                         if line.startswith("data: "):
@@ -571,13 +495,7 @@ def check_folder_watch_and_cors() -> None:
             sse_thread.start()
             time.sleep(0.15)
 
-            req = urllib.request.Request(
-                f"{base}/api/camera/folder-watch",
-                data=json.dumps({"enabled": True, "path": str(watch_dir), "session_id": sid}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/camera/folder-watch", {"enabled": True, "path": str(watch_dir), "session_id": sid}, method="POST")) as r:
                 fw_res = json.loads(r.read())
             assert fw_res["camera"]["folder_watch_running"] is True
 
@@ -591,13 +509,7 @@ def check_folder_watch_and_cors() -> None:
             assert len(received) == 1, received
             assert received[0]["photo"]["source"] == "Camera Folder"
 
-            stop_req = urllib.request.Request(
-                f"{base}/api/camera/folder-watch",
-                data=json.dumps({"enabled": False}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(stop_req) as r:
+            with urllib.request.urlopen(_req(f"{base}/api/camera/folder-watch", {"enabled": False}, method="POST")) as r:
                 assert json.loads(r.read())["camera"]["folder_watch_running"] is False
         finally:
             state.shutting_down = True
@@ -613,8 +525,8 @@ if __name__ == "__main__":
     check_http_flow()
     check_live_stream_endpoint()
     check_collages_and_qr()
-    check_sessions_and_drive_flow()
+    check_sessions_and_passwordless_share_flow()
     check_physical_shutter_and_sse()
     check_physical_shutter_event_drain()
     check_folder_watch_and_cors()
-    print("OK: all booth, live view, physical shutter, folder watch, CORS, collage, session, QR, and Drive tests passed")
+    print("OK: all booth, auth, passwordless share, physical shutter, folder watch, CORS, collage, and QR tests passed")

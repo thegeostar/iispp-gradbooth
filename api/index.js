@@ -123,7 +123,7 @@ async function ensureSchema(pool) {
           frame_theme TEXT DEFAULT 'iispp_ivory',
           selected_photo_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
           has_collage BOOLEAN NOT NULL DEFAULT FALSE,
-          collage_mime TEXT DEFAULT 'image/jpeg',
+          collage_mime TEXT DEFAULT 'image/png',
           collage_data BYTEA,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -139,9 +139,9 @@ async function ensureSchema(pool) {
           frame_enabled BOOLEAN NOT NULL DEFAULT FALSE,
           notes TEXT DEFAULT '',
           printed_count INTEGER NOT NULL DEFAULT 0,
-          original_mime TEXT DEFAULT 'image/jpeg',
+          original_mime TEXT DEFAULT 'image/png',
           original_data BYTEA NOT NULL,
-          thumb_mime TEXT DEFAULT 'image/jpeg',
+          thumb_mime TEXT DEFAULT 'image/png',
           thumb_data BYTEA NOT NULL,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
@@ -234,7 +234,11 @@ async function readJsonBody(req) {
   return parsed;
 }
 
-function decodeDataUrl(input, fallbackMime = "image/jpeg") {
+function extFromMime(mime) {
+  return String(mime || "").toLowerCase().includes("jpeg") ? "jpg" : "png";
+}
+
+function decodeDataUrl(input, fallbackMime = "image/png") {
   const raw = String(input || "").trim();
   if (!raw) throw new Error("image_data is required");
   let mime = fallbackMime;
@@ -335,9 +339,9 @@ function enrichPhoto(row) {
     frame_enabled: Boolean(row.frame_enabled),
     notes: row.notes || "",
     printed_count: Number(row.printed_count || 0),
-    original_filename: `${row.id}.jpg`,
-    thumb_filename: `${row.id}.jpg`,
-    print_filename: `${row.id}.jpg`,
+    original_filename: `${row.id}.${extFromMime(row.original_mime)}`,
+    thumb_filename: `${row.id}.${extFromMime(row.thumb_mime)}`,
+    print_filename: `${row.id}.${extFromMime(row.original_mime)}`,
     original_url: `/media/originals/${encodeURIComponent(row.id)}`,
     thumb_url: `/media/thumbs/${encodeURIComponent(row.id)}`,
     print_url: `/media/originals/${encodeURIComponent(row.id)}`,
@@ -362,7 +366,7 @@ function enrichSession(row, photos, baseUrl) {
     frame_template: row.frame_template || "grid_6",
     frame_theme: row.frame_theme || "iispp_ivory",
     selected_photo_ids: selected,
-    collage_filename: row.has_collage ? `${row.id}.jpg` : "",
+    collage_filename: row.has_collage ? `${row.id}.${extFromMime(row.collage_mime)}` : "",
     collage_url: row.has_collage ? `/media/collages/${encodeURIComponent(row.id)}?v=${v}` : "",
     share_token: token,
     share_url: shareUrl,
@@ -552,8 +556,9 @@ async function handler(req, res) {
         return;
       }
       const isDl = query.get("download") === "1";
-      const headers = isDl ? { "Content-Disposition": `attachment; filename="${rows[0].id}.jpg"` } : {};
-      sendBytes(res, 200, Buffer.from(rows[0].collage_data), rows[0].collage_mime || "image/jpeg", headers);
+      const mime = rows[0].collage_mime || "image/png";
+      const headers = isDl ? { "Content-Disposition": `attachment; filename="${rows[0].id}.${extFromMime(mime)}"` } : {};
+      sendBytes(res, 200, Buffer.from(rows[0].collage_data), mime, headers);
       return;
     }
 
@@ -573,12 +578,13 @@ async function handler(req, res) {
         sendJson(res, 404, { error: "Photo not found" });
         return;
       }
-      const headers = isDl ? { "Content-Disposition": `attachment; filename="${rows[0].id}.jpg"` } : {};
+      const mime = rows[0].mime || "image/png";
+      const headers = isDl ? { "Content-Disposition": `attachment; filename="${rows[0].id}.${extFromMime(mime)}"` } : {};
       sendBytes(
         res,
         200,
         Buffer.from(rows[0].data),
-        rows[0].mime || "image/jpeg",
+        mime,
         headers,
         isDl ? "no-store" : "public, max-age=86400"
       );
@@ -608,8 +614,9 @@ async function handler(req, res) {
           sendJson(res, 404, { error: "File not found" });
           return;
         }
-        const headers = isDl ? { "Content-Disposition": `attachment; filename="${id}.jpg"` } : {};
-        sendBytes(res, 200, Buffer.from(rows[0].data), rows[0].mime || "image/jpeg", headers);
+        const mime = rows[0].mime || "image/png";
+        const headers = isDl ? { "Content-Disposition": `attachment; filename="${id}.${extFromMime(mime)}"` } : {};
+        sendBytes(res, 200, Buffer.from(rows[0].data), mime, headers);
         return;
       }
       const colData = kind === "originals" ? "original_data" : "thumb_data";
@@ -619,12 +626,13 @@ async function handler(req, res) {
         sendJson(res, 404, { error: "File not found" });
         return;
       }
-      const headers = isDl ? { "Content-Disposition": `attachment; filename="${id}.jpg"` } : {};
+      const mime = rows[0].mime || "image/png";
+      const headers = isDl ? { "Content-Disposition": `attachment; filename="${id}.${extFromMime(mime)}"` } : {};
       sendBytes(
         res,
         200,
         Buffer.from(rows[0].data),
-        rows[0].mime || "image/jpeg",
+        mime,
         headers,
         isDl ? "no-store" : "private, max-age=86400, immutable"
       );
@@ -771,7 +779,7 @@ async function handler(req, res) {
         sendJson(res, 404, { error: "Session not found" });
         return;
       }
-      const { mime, buffer } = decodeDataUrl(body.collage_data || body.image_data, "image/jpeg");
+      const { mime, buffer } = decodeDataUrl(body.collage_data || body.image_data, "image/png");
       const tpl = VALID_TEMPLATES.has(body.frame_template) ? body.frame_template : existing.frame_template;
       const theme = VALID_THEMES.has(body.frame_theme) ? body.frame_theme : existing.frame_theme;
       const selectedIds = Array.isArray(body.selected_photo_ids) ? body.selected_photo_ids.map(String) : existing.selected_photo_ids;
@@ -848,8 +856,8 @@ async function handler(req, res) {
 
     if (path === "/api/capture/upload" && method === "POST") {
       const body = await readJsonBody(req);
-      const { mime: origMime, buffer: origBuf } = decodeDataUrl(body.image_data, "image/jpeg");
-      const thumb = body.thumb_data ? decodeDataUrl(body.thumb_data, "image/jpeg") : { mime: origMime, buffer: origBuf };
+      const { mime: origMime, buffer: origBuf } = decodeDataUrl(body.image_data, "image/png");
+      const thumb = body.thumb_data ? decodeDataUrl(body.thumb_data, "image/png") : { mime: origMime, buffer: origBuf };
       const pid = String(body.id || "").trim() || makeId("GB");
       const sid = String(body.session_id || "").trim();
       if (!sid) {
@@ -975,8 +983,8 @@ async function handler(req, res) {
 
     if (path === "/api/export/zip" && method === "GET") {
       const [pRes, sRes] = await Promise.all([
-        pool.query(`SELECT id, created_at, student_id, student_name, department, source, frame_enabled, printed_count, notes, original_data FROM photos ORDER BY created_at ASC`),
-        pool.query(`SELECT id, session_number, student_id, student_name, collage_data FROM sessions WHERE has_collage = TRUE`),
+        pool.query(`SELECT id, created_at, student_id, student_name, department, source, frame_enabled, printed_count, notes, original_mime, original_data FROM photos ORDER BY created_at ASC`),
+        pool.query(`SELECT id, session_number, student_id, student_name, collage_mime, collage_data FROM sessions WHERE has_collage = TRUE`),
       ]);
       const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
       const lines = ["photo_id,created_at,student_id,student_name,department,source,frame_enabled,printed_count,notes"];
@@ -984,13 +992,13 @@ async function handler(req, res) {
       for (const p of pRes.rows) {
         lines.push([p.id, p.created_at, p.student_id, p.student_name, p.department, p.source, p.frame_enabled ? "yes" : "no", p.printed_count, p.notes].map(esc).join(","));
         const base = [safeFilePart(p.student_id), safeFilePart(p.student_name), p.id].filter(Boolean).join("_");
-        if (p.original_data) entries.push({ name: `originals/${base}.jpg`, data: new Uint8Array(p.original_data) });
+        if (p.original_data) entries.push({ name: `originals/${base}.${extFromMime(p.original_mime)}`, data: new Uint8Array(p.original_data) });
       }
       entries.unshift({ name: "manifest.csv", data: lines.join("\n") });
       for (const s of sRes.rows) {
         if (s.collage_data) {
           const sName = safeFilePart(s.student_name || s.student_id || `Session_${s.session_number}`);
-          entries.push({ name: `collages/${sName}_${s.id}.jpg`, data: new Uint8Array(s.collage_data) });
+          entries.push({ name: `collages/${sName}_${s.id}.${extFromMime(s.collage_mime)}`, data: new Uint8Array(s.collage_data) });
         }
       }
       const zipBuf = Buffer.from(buildZipBytes(entries));

@@ -103,7 +103,7 @@ class MockPool {
         frame_theme,
         selected_photo_ids: [],
         has_collage: false,
-        collage_mime: "image/jpeg",
+        collage_mime: "image/png",
         collage_data: null,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -161,7 +161,7 @@ class MockPool {
       const s = this.sessions.find((x) => x.id === params[0] && x.has_collage);
       return { rows: s ? [{ id: s.id, mime: s.collage_mime, data: s.collage_data }] : [] };
     }
-    if (q.startsWith("SELECT id, session_number, student_id, student_name, collage_data FROM sessions WHERE has_collage = TRUE")) {
+    if (q.startsWith("SELECT id, session_number, student_id, student_name, collage_mime, collage_data FROM sessions WHERE has_collage = TRUE")) {
       return { rows: this.sessions.filter((s) => s.has_collage) };
     }
     if (q.startsWith("DELETE FROM sessions WHERE id = $1")) {
@@ -203,7 +203,7 @@ class MockPool {
       const p = this.photos.find((x) => x.id === params[0]);
       return { rows: p ? [{ mime: p.original_mime, data: p.original_data }] : [] };
     }
-    if (q.startsWith("SELECT id, created_at, student_id, student_name, department, source, frame_enabled, printed_count, notes, original_data FROM photos")) {
+    if (q.startsWith("SELECT id, created_at, student_id, student_name, department, source, frame_enabled, printed_count, notes, original_mime, original_data FROM photos")) {
       return { rows: this.photos };
     }
     if (q.startsWith("SELECT id, created_at, student_id, student_name, department, source, frame_enabled, printed_count, notes FROM photos")) {
@@ -258,18 +258,19 @@ async function run() {
     const { session } = await r.json();
     assert.equal(session.share_token.length, 24);
 
-    const fakeJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString("base64");
+    const fakePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64").toString("base64");
     r = await fetch(`${base}/api/capture/upload`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
         session_id: session.id,
         source: "webcam",
-        image_data: `data:image/jpeg;base64,${fakeJpg}`,
+        image_data: `data:image/png;base64,${fakePng}`,
       }),
     });
     assert.equal(r.status, 201);
     const { photo } = await r.json();
+    assert.ok(photo.original_filename.endsWith(".png"), photo.original_filename);
 
     r = await fetch(`${base}/api/sessions/${session.id}/collage`, {
       method: "POST",
@@ -278,29 +279,35 @@ async function run() {
         frame_template: "grid_6",
         frame_theme: "iispp_ivory",
         selected_photo_ids: [photo.id],
-        collage_data: `data:image/jpeg;base64,${fakeJpg}`,
+        collage_data: `data:image/png;base64,${fakePng}`,
       }),
     });
     assert.equal(r.status, 200);
     const { session: framed } = await r.json();
     assert.ok(framed.share_url.endsWith(`/share/${session.share_token}`));
+    assert.ok(framed.collage_filename.endsWith(".png"), framed.collage_filename);
 
-    // 4. Protected media requires team cookie
+    // 4. Protected media requires team cookie & serves PNG
     r = await fetch(`${base}/media/originals/${photo.id}`);
     assert.equal(r.status, 401);
     r = await fetch(`${base}/media/originals/${photo.id}`, { headers: { Cookie: cookie } });
     assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "image/png");
 
-    // 5. Public senior QR routes work WITHOUT cookie!
+    // 5. Public senior QR routes work WITHOUT cookie and serve PNG!
     r = await fetch(`${base}/share/${session.share_token}`);
     assert.equal(r.status, 200);
     const html = await r.text();
     assert.ok(html.includes("Sokha Chan") && html.includes("Download Framed Photo"));
 
-    r = await fetch(`${base}/media/share/${session.share_token}/collage`);
+    r = await fetch(`${base}/media/share/${session.share_token}/collage?download=1`);
     assert.equal(r.status, 200);
-    r = await fetch(`${base}/media/share/${session.share_token}/photo/${photo.id}`);
+    assert.equal(r.headers.get("content-type"), "image/png");
+    assert.ok((r.headers.get("content-disposition") || "").includes(".png"));
+    r = await fetch(`${base}/media/share/${session.share_token}/photo/${photo.id}?download=1`);
     assert.equal(r.status, 200);
+    assert.equal(r.headers.get("content-type"), "image/png");
+    assert.ok((r.headers.get("content-disposition") || "").includes(".png"));
 
     // Invalid token -> 404
     r = await fetch(`${base}/share/badtoken123`);
@@ -317,7 +324,7 @@ async function run() {
     fs.writeFileSync("/tmp/vercel_export_check.zip", zipBuf);
     execFileSync("python3", [
       "-c",
-      "import zipfile; z=zipfile.ZipFile('/tmp/vercel_export_check.zip'); assert z.testzip() is None; names=z.namelist(); assert 'manifest.csv' in names and any(n.startswith('originals/') for n in names) and any(n.startswith('collages/') for n in names)",
+      "import zipfile; z=zipfile.ZipFile('/tmp/vercel_export_check.zip'); assert z.testzip() is None; names=z.namelist(); assert 'manifest.csv' in names and any(n.startswith('originals/') and n.endswith('.png') for n in names) and any(n.startswith('collages/') and n.endswith('.png') for n in names)",
     ]);
     fs.unlinkSync("/tmp/vercel_export_check.zip");
 

@@ -142,20 +142,28 @@
     });
   }
 
-  function encodeScaledJpeg(img, maxDim, quality) {
+  // ponytail: Vercel 4.5MB serverless body ceiling; use direct Blob/S3 upload if >4MB raw DSLR PNGs needed
+  function encodeScaledPng(img, maxDim, maxBase64Chars = 0, minDim = 320) {
     const w0 = img.naturalWidth || img.width || 1200;
     const h0 = img.naturalHeight || img.height || 900;
-    const scale = Math.min(1, maxDim / Math.max(w0, h0));
-    const w = Math.max(1, Math.round(w0 * scale));
-    const h = Math.max(1, Math.round(h0 * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL("image/jpeg", quality);
+    let dim = maxDim;
+    while (true) {
+      const scale = Math.min(1, dim / Math.max(w0, h0));
+      const w = Math.max(1, Math.round(w0 * scale));
+      const h = Math.max(1, Math.round(h0 * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/png");
+      if (!maxBase64Chars || dataUrl.length <= maxBase64Chars || dim <= minDim) {
+        return dataUrl;
+      }
+      dim = Math.max(minDim, Math.floor(dim * 0.85));
+    }
   }
 
   async function compressForUpload(input) {
@@ -170,8 +178,8 @@
     try {
       const img = await loadImageUrl(url);
       return {
-        image_data: encodeScaledJpeg(img, 2048, 0.86),
-        thumb_data: encodeScaledJpeg(img, 480, 0.78),
+        image_data: encodeScaledPng(img, 1600, 3_400_000, 960),
+        thumb_data: encodeScaledPng(img, 480, 400_000, 320),
       };
     } finally {
       if (revoke) URL.revokeObjectURL(url);
@@ -221,7 +229,7 @@
     ceremonyTitle = "IISPP Graduation Ceremony 2026",
     ceremonySubtitle = "Institute for International Studies and Public Policy",
     scale = 1.0,
-    mimeType = "image/jpeg",
+    mimeType = "image/png",
     quality = 0.92,
   }) {
     const tpl = FRAME_TEMPLATES.find((t) => t.id === templateId) || FRAME_TEMPLATES[4];
@@ -350,7 +358,23 @@
         ctx.font = mf.font; ctx.fillStyle = theme.meta; ctx.fillText(mf.text, cx, yCursor);
       }
     }
-    return canvas.toDataURL(mimeType, quality);
+    const out = canvas.toDataURL(mimeType, quality);
+    if (mimeType === "image/png" && scale >= 1.0 && out.length > 3_800_000) {
+      return renderCollageDataUrl({
+        photoUrls,
+        templateId,
+        themeId,
+        studentName,
+        studentId,
+        department,
+        ceremonyTitle,
+        ceremonySubtitle,
+        scale: scale * 0.85,
+        mimeType,
+        quality,
+      });
+    }
+    return out;
   }
 
   const runtime = {

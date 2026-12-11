@@ -145,11 +145,17 @@ def _push_photo_to_cloud(state: AppState, session: dict[str, Any], photo: dict[s
             import requests
 
             with Image.open(orig_path) as im:
-                rgb = ImageOps.exif_transpose(im).convert("RGB")
-                rgb.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-                buf = io.BytesIO()
-                rgb.save(buf, format="JPEG", quality=86, optimize=True)
-                b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                rgb_full = ImageOps.exif_transpose(im).convert("RGB")
+                b64 = ""
+                for max_dim in (1600, 1280, 1024):
+                    scaled = rgb_full.copy()
+                    scaled.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    scaled.save(buf, format="PNG", optimize=True)
+                    raw_png = buf.getvalue()
+                    if len(raw_png) <= 2_800_000 or max_dim == 1024:
+                        b64 = base64.b64encode(raw_png).decode("ascii")
+                        break
 
             headers = {
                 "Content-Type": "application/json",
@@ -177,7 +183,7 @@ def _push_photo_to_cloud(state: AppState, session: dict[str, Any], photo: dict[s
                     "student_name": photo.get("student_name", ""),
                     "department": photo.get("department", ""),
                     "source": photo.get("source", "canon"),
-                    "image_data": f"data:image/jpeg;base64,{b64}",
+                    "image_data": f"data:image/png;base64,{b64}",
                 },
                 headers=headers,
                 timeout=30,

@@ -22,6 +22,7 @@
     sessions: [],
     activeSession: null,
     activePhotoId: null,
+    selectedGraduateId: null,
     selectedTemplate: "grid_6",
     selectedTheme: "iispp_ivory",
     selectedPhotoIds: [],
@@ -651,9 +652,8 @@
   // Sessions (Clusters) Management
   // ------------------------------------------------------------------
   function currentGraduatePayload() {
-    const selectVal = $("roster-quick-select").value;
     return {
-      graduate_id: selectVal ? Number(selectVal) : null,
+      graduate_id: state.selectedGraduateId,
       student_id: $("input-student-id").value.trim(),
       student_name: $("input-student-name").value.trim(),
       department: $("input-department").value,
@@ -661,6 +661,7 @@
   }
 
   function clearGraduateInputs() {
+    state.selectedGraduateId = null;
     $("roster-quick-select").value = "";
     $("input-student-id").value = "";
     $("input-student-name").value = "";
@@ -668,7 +669,8 @@
   }
 
   function syncGraduateInputsFromSession(sess) {
-    $("roster-quick-select").value = sess?.graduate_id ? String(sess.graduate_id) : "";
+    state.selectedGraduateId = sess?.graduate_id ? Number(sess.graduate_id) : null;
+    $("roster-quick-select").value = "";
     $("input-student-id").value = sess?.student_id || "";
     $("input-student-name").value = sess?.student_name || "";
     $("input-department").value = sess?.department || "";
@@ -854,7 +856,7 @@
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
       canvas.getContext("2d").drawImage(video, 0, 0);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+      const dataUrl = canvas.toDataURL("image/png");
       res = await uploadPhotoBlobOrUrl(dataUrl, session.id, "webcam");
     } else {
       res = await api("/api/capture", {
@@ -1199,8 +1201,7 @@
           ceremonyTitle: state.settings.ceremony_title,
           ceremonySubtitle: state.settings.ceremony_subtitle,
           scale: 0.45,
-          mimeType: "image/jpeg",
-          quality: 0.85,
+          mimeType: "image/png",
         });
         img.onload = () => loading.classList.add("hidden");
         img.onerror = () => loading.classList.add("hidden");
@@ -1245,8 +1246,7 @@
           ceremonyTitle: state.settings.ceremony_title,
           ceremonySubtitle: state.settings.ceremony_subtitle,
           scale: 1.0,
-          mimeType: "image/jpeg",
-          quality: 0.92,
+          mimeType: "image/png",
         });
       }
       const res = await api(`/api/sessions/${encodeURIComponent(sess.id)}/collage`, {
@@ -1296,7 +1296,7 @@
       badge.className = "qr-badge wifi";
       qrWrap.classList.add("hidden");
       urlText.classList.add("hidden");
-      note.textContent = "Save the frame to generate this senior's download link";
+      note.textContent = "Save the frame to generate the download link";
       note.classList.remove("hidden");
       copyBtn.classList.add("hidden");
     }
@@ -1306,7 +1306,7 @@
       const baseCollage = session.collage_url.startsWith("/") ? `.${session.collage_url}` : session.collage_url;
       const sep = baseCollage.includes("?") ? "&" : "?";
       dl.href = `${baseCollage}${sep}download=1`;
-      dl.download = `${session.id || "collage"}.jpg`;
+      dl.download = `${session.id || "collage"}.png`;
       dl.classList.remove("hidden");
     } else {
       dl.classList.add("hidden");
@@ -1470,15 +1470,14 @@
 
   function renderRosterSelect() {
     const sel = $("roster-quick-select");
-    const prev = sel.value;
-    sel.innerHTML = '<option value="">Walk-up (untagged)</option>';
+    sel.innerHTML = '<option value="">Add from roster (or walk-up)</option>';
     for (const g of state.graduates) {
       const opt = document.createElement("option");
       opt.value = String(g.id);
       opt.textContent = `${g.full_name} (${g.student_id})`;
       sel.appendChild(opt);
     }
-    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+    sel.value = "";
   }
 
   function renderRosterTable() {
@@ -1506,7 +1505,8 @@
       `;
       tr.querySelector('[data-act="pick"]').addEventListener("click", async () => {
         await createNewSession(true);
-        $("roster-quick-select").value = String(g.id);
+        state.selectedGraduateId = Number(g.id);
+        $("roster-quick-select").value = "";
         $("input-student-id").value = g.student_id || "";
         $("input-student-name").value = g.full_name || "";
         $("input-department").value = g.department || "";
@@ -1687,7 +1687,7 @@
     $("btn-toggle-tag-bar").addEventListener("click", () => {
       const bar = $("quick-tag-bar");
       const hidden = bar.classList.toggle("hidden");
-      setBtnLabel("btn-toggle-tag-bar-label", "btn-toggle-tag-bar", hidden ? "Tag senior" : "Hide tag");
+      setBtnLabel("btn-toggle-tag-bar-label", "btn-toggle-tag-bar", hidden ? "Tag senior / team" : "Hide tag");
     });
 
     $("btn-empty-webcam")?.addEventListener("click", () => {
@@ -1699,17 +1699,36 @@
     $("roster-quick-select").addEventListener("change", (e) => {
       const grad = state.graduates.find((g) => String(g.id) === e.target.value);
       if (grad) {
-        $("input-student-id").value = grad.student_id || "";
-        $("input-student-name").value = grad.full_name || "";
-        $("input-department").value = grad.department || "";
-      } else {
-        clearGraduateInputs();
+        const curNames = $("input-student-name").value.split(",").map((s) => s.trim()).filter(Boolean);
+        const curIds = $("input-student-id").value.split(",").map((s) => s.trim()).filter(Boolean);
+        const curDept = $("input-department").value;
+        if (curNames.length === 0 && curIds.length === 0) {
+          state.selectedGraduateId = Number(grad.id);
+          $("input-student-name").value = grad.full_name || "";
+          $("input-student-id").value = grad.student_id || "";
+          $("input-department").value = grad.department || "";
+        } else {
+          state.selectedGraduateId = null;
+          if (grad.full_name && !curNames.includes(grad.full_name)) curNames.push(grad.full_name);
+          if (grad.student_id && !curIds.includes(grad.student_id)) curIds.push(grad.student_id);
+          $("input-student-name").value = curNames.join(", ");
+          $("input-student-id").value = curIds.join(", ");
+          if (curDept && grad.department && curDept !== grad.department) {
+            $("input-department").value = "";
+          } else if (!curDept && grad.department) {
+            $("input-department").value = grad.department;
+          }
+        }
+        e.target.value = "";
       }
       syncTagToActiveSession();
     });
 
     ["input-student-name", "input-student-id", "input-department"].forEach((id) => {
-      $(id).addEventListener("change", syncTagToActiveSession);
+      $(id).addEventListener("change", () => {
+        if (id === "input-student-id") state.selectedGraduateId = null;
+        syncTagToActiveSession();
+      });
     });
 
     $("btn-clear-graduate").addEventListener("click", () => {

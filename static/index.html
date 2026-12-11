@@ -80,7 +80,7 @@
               <span id="session-shot-count" class="meta-text tabular">0 shots</span>
               <button id="btn-toggle-tag-bar" class="text-btn" type="button">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <span id="btn-toggle-tag-bar-label">Tag senior</span>
+                <span id="btn-toggle-tag-bar-label">Tag senior / team</span>
               </button>
             </div>
 
@@ -99,11 +99,11 @@
 
           <!-- Optional collapsible senior tag row -->
           <div id="quick-tag-bar" class="quick-tag-bar hidden">
-            <select id="roster-quick-select" aria-label="Pick from roster">
-              <option value="">Walk-up (untagged)</option>
+            <select id="roster-quick-select" aria-label="Add from roster">
+              <option value="">Add from roster (or walk-up)</option>
             </select>
-            <input id="input-student-name" type="text" placeholder="Senior name" />
-            <input id="input-student-id" type="text" placeholder="Student ID" />
+            <input id="input-student-name" type="text" placeholder="Senior or team name" />
+            <input id="input-student-id" type="text" placeholder="Student ID (optional)" />
             <select id="input-department" aria-label="Department">
               <option value="">Department</option>
             </select>
@@ -371,7 +371,7 @@
             <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save photo</a>
           </div>
           <button id="btn-qr-next-senior" class="btn btn-primary btn-lg qr-next-btn" type="button">
-            Next senior
+            Next session
           </button>
         </div>
       </div>
@@ -418,7 +418,7 @@
 
         <label class="check-label">
           <input id="set-share-include-originals" type="checkbox" checked />
-          <span>Include individual shots on the senior QR page</span>
+          <span>Include individual shots on the QR download page</span>
         </label>
 
         <div id="local-cloud-sync-row" class="field-row hidden">

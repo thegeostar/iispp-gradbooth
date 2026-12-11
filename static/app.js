@@ -1192,7 +1192,7 @@
       } else {
         const tag = currentGraduatePayload();
         const dataUrl = await window.GradBoothRuntime.renderCollageDataUrl({
-          photoUrls: selectedFramePhotoUrls(sess, true),
+          photoUrls: selectedFramePhotoUrls(sess, currentTemplateObj().slots >= 4),
           templateId: state.selectedTemplate,
           themeId: state.selectedTheme,
           studentName: tag.student_name || sess.student_name,

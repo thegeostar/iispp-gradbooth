@@ -1148,7 +1148,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             req_ids = [pid for pid in raw_photos.split(",") if pid] if raw_photos else session["selected_photo_ids"]
             slots = int(FRAME_TEMPLATES[template_id]["slots"])  # type: ignore[arg-type]
             _, photo_paths = self._resolve_session_photos(
-                session, req_ids, slots, prefer_thumbs=True
+                session, req_ids, slots, prefer_thumbs=(slots >= 4)
             )
 
             opened: list[Image.Image] = []

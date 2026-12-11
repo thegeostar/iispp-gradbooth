@@ -45,7 +45,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 1,
         "cols": 1,
         "rows": 1,
-        "size": (1200, 1800),
+        "size": (2400, 3600),
     },
     "duo_2": {
         "id": "duo_2",
@@ -53,7 +53,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 2,
         "cols": 1,
         "rows": 2,
-        "size": (1200, 1800),
+        "size": (2400, 3600),
     },
     "strip_4": {
         "id": "strip_4",
@@ -61,7 +61,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 4,
         "cols": 1,
         "rows": 4,
-        "size": (900, 2400),
+        "size": (1800, 4800),
     },
     "grid_4": {
         "id": "grid_4",
@@ -69,7 +69,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 4,
         "cols": 2,
         "rows": 2,
-        "size": (1200, 1800),
+        "size": (2400, 3600),
     },
     "grid_6": {
         "id": "grid_6",
@@ -77,7 +77,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 6,
         "cols": 2,
         "rows": 3,
-        "size": (1200, 1800),
+        "size": (2400, 3600),
     },
     "wide_6": {
         "id": "wide_6",
@@ -85,7 +85,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 6,
         "cols": 3,
         "rows": 2,
-        "size": (1800, 1200),
+        "size": (3600, 2400),
     },
     "grid_8": {
         "id": "grid_8",
@@ -93,7 +93,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 8,
         "cols": 2,
         "rows": 4,
-        "size": (1200, 1800),
+        "size": (2400, 3600),
     },
     "wide_8": {
         "id": "wide_8",
@@ -101,7 +101,7 @@ FRAME_TEMPLATES: dict[str, dict[str, object]] = {
         "slots": 8,
         "cols": 4,
         "rows": 2,
-        "size": (1800, 1200),
+        "size": (3600, 2400),
     },
 }
 

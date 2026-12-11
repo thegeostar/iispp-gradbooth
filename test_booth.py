@@ -182,7 +182,13 @@ def check_collages_and_qr() -> None:
         assert img.size == tpl["size"], (tpl_id, img.size, tpl["size"])
     for theme_id in FRAME_THEMES:
         img = build_collage_image(sample_imgs[:6], template_id="grid_6", theme_id=theme_id, scale=0.5)
-        assert img.width == 600 and img.height == 900
+        assert img.width == 1200 and img.height == 1800, (theme_id, img.size)
+    maroon_hd = build_collage_image(sample_imgs[:6], template_id="grid_6", theme_id="iispp_maroon", scale=1.0)
+    assert maroon_hd.size == (2400, 3600), maroon_hd.size
+    # Verify right-side IISPP wordmark in dark-theme footer was recolored to bright ivory
+    footer_crop = maroon_hd.crop((1200, 2900, 1750, 3250))
+    raw = footer_crop.tobytes()
+    assert any(raw[i] > 230 and raw[i + 1] > 225 and raw[i + 2] > 200 for i in range(0, len(raw), 3)), "Dark-theme logo wordmark should be ivory"
 
     svg = render_qr_svg("https://iispp.vercel.app/share/abc123def456")
     assert svg.startswith(b"<svg") and b"<rect" in svg

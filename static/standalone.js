@@ -2,14 +2,14 @@
   "use strict";
 
   const FRAME_TEMPLATES = [
-    { id: "single_1", slots: 1, cols: 1, rows: 1, width: 1200, height: 1800 },
-    { id: "duo_2", slots: 2, cols: 1, rows: 2, width: 1200, height: 1800 },
-    { id: "strip_4", slots: 4, cols: 1, rows: 4, width: 900, height: 2400 },
-    { id: "grid_4", slots: 4, cols: 2, rows: 2, width: 1200, height: 1800 },
-    { id: "grid_6", slots: 6, cols: 2, rows: 3, width: 1200, height: 1800 },
-    { id: "wide_6", slots: 6, cols: 3, rows: 2, width: 1800, height: 1200 },
-    { id: "grid_8", slots: 8, cols: 2, rows: 4, width: 1200, height: 1800 },
-    { id: "wide_8", slots: 8, cols: 4, rows: 2, width: 1800, height: 1200 },
+    { id: "single_1", slots: 1, cols: 1, rows: 1, width: 2400, height: 3600 },
+    { id: "duo_2", slots: 2, cols: 1, rows: 2, width: 2400, height: 3600 },
+    { id: "strip_4", slots: 4, cols: 1, rows: 4, width: 1800, height: 4800 },
+    { id: "grid_4", slots: 4, cols: 2, rows: 2, width: 2400, height: 3600 },
+    { id: "grid_6", slots: 6, cols: 2, rows: 3, width: 2400, height: 3600 },
+    { id: "wide_6", slots: 6, cols: 3, rows: 2, width: 3600, height: 2400 },
+    { id: "grid_8", slots: 8, cols: 2, rows: 4, width: 2400, height: 3600 },
+    { id: "wide_8", slots: 8, cols: 4, rows: 2, width: 3600, height: 2400 },
   ];
 
   const FRAME_THEMES = [
@@ -111,16 +111,49 @@
   // ------------------------------------------------------------------
   // Browser Helpers: Image Compression, Canvas Framing, Folder Watch
   // ------------------------------------------------------------------
-  let _logoPromise = null;
-  function loadLogoImage() {
-    if (_logoPromise) return _logoPromise;
-    _logoPromise = new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = "./iispp-logo.png";
-    });
-    return _logoPromise;
+  let _logoRawPromise = null;
+  let _logoDarkPromise = null;
+  function loadLogoImage(forDarkBg = false) {
+    if (!_logoRawPromise) {
+      _logoRawPromise = new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = "./iispp-logo.png";
+      });
+    }
+    if (!forDarkBg) return _logoRawPromise;
+    if (!_logoDarkPromise) {
+      _logoDarkPromise = _logoRawPromise.then((img) => {
+        if (!img) return null;
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+        const cutoffX = Math.floor(w * 0.45);
+        for (let y = 0; y < h; y += 1) {
+          for (let x = cutoffX; x < w; x += 1) {
+            const idx = (y * w + x) * 4;
+            const r = d[idx];
+            const g = d[idx + 1];
+            const a = d[idx + 3];
+            if (a > 0 && g < 95 && r > g + 25) {
+              d[idx] = 248;
+              d[idx + 1] = 242;
+              d[idx + 2] = 228;
+            }
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        return c;
+      });
+    }
+    return _logoDarkPromise;
   }
 
   function loadImageUrl(url) {
@@ -155,6 +188,8 @@
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
@@ -178,7 +213,7 @@
     try {
       const img = await loadImageUrl(url);
       return {
-        image_data: encodeScaledPng(img, 1600, 3_400_000, 960),
+        image_data: encodeScaledPng(img, 2048, 3_400_000, 960),
         thumb_data: encodeScaledPng(img, 480, 400_000, 320),
       };
     } finally {
@@ -244,11 +279,14 @@
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
 
     ctx.fillStyle = theme.bg;
     ctx.fillRect(0, 0, targetW, targetH);
 
     const minSide = Math.min(targetW, targetH);
+    const pxScale = minSide / 1200;
     const marginX = Math.max(24, Math.floor(targetW * (tpl.cols === 1 ? 0.065 : 0.048)));
     const marginTop = Math.max(24, Math.floor(targetH * 0.042));
     const isLandscape = targetW > targetH;
@@ -256,9 +294,9 @@
     const footerH = Math.max(110, Math.floor(targetH * footerRatio));
     const gap = Math.max(10, Math.floor(minSide * (tpl.slots >= 6 ? 0.018 : 0.022)));
     const inset = Math.max(12, Math.floor(minSide * 0.018));
-    const outerW = Math.max(2, Math.floor(4 * scale));
-    const innerW = Math.max(1, Math.floor(2 * scale));
-    const innerGap = Math.max(5, Math.floor(10 * scale));
+    const outerW = Math.max(2, Math.floor(4 * pxScale));
+    const innerW = Math.max(1, Math.floor(2 * pxScale));
+    const innerGap = Math.max(5, Math.floor(10 * pxScale));
 
     ctx.strokeStyle = theme.outer;
     ctx.lineWidth = outerW;
@@ -275,7 +313,7 @@
     const usedH = cellH * tpl.rows + gap * (tpl.rows - 1);
     const startX = Math.floor((targetW - usedW) / 2);
     const startY = marginTop + Math.floor((gridH - usedH) / 2);
-    const borderPad = Math.max(1, Math.floor(2 * scale));
+    const borderPad = Math.max(1, Math.floor(2 * pxScale));
 
     for (let idx = 0; idx < tpl.slots; idx += 1) {
       const r = Math.floor(idx / tpl.cols);
@@ -299,10 +337,11 @@
     }
 
     const footerTop = startY + usedH + Math.max(10, Math.floor(footerH * 0.08));
-    const footerAvailH = Math.max(40, targetH - inset - innerGap - footerTop - Math.max(8, Math.floor(12 * scale)));
+    const footerAvailH = Math.max(40, targetH - inset - innerGap - footerTop - Math.max(8, Math.floor(12 * pxScale)));
     const cx = targetW / 2;
     const maxTextW = targetW - marginX * 2 - 16;
-    const logoImg = await loadLogoImage();
+    const isDarkTheme = themeId === "iispp_maroon" || themeId === "midnight_navy" || themeId === "classic_black";
+    const logoImg = await loadLogoImage(isDarkTheme);
 
     const titleText = (String(ceremonyTitle || "").trim() || "IISPP Graduation Ceremony").toUpperCase();
     const sName = String(studentName || "").trim();
@@ -317,10 +356,12 @@
     if (isLandscape) {
       let leftX = startX;
       if (logoImg) {
+        const logoW0 = logoImg.naturalWidth || logoImg.width;
+        const logoH0 = logoImg.naturalHeight || logoImg.height;
         const lh = Math.max(36, Math.floor(footerAvailH * 0.72));
-        const lw = Math.floor(logoImg.naturalWidth * (lh / logoImg.naturalHeight));
+        const lw = Math.floor(logoW0 * (lh / logoH0));
         ctx.drawImage(logoImg, leftX, footerTop + Math.max(0, Math.floor((footerAvailH - lh) / 2)), lw, lh);
-        leftX += lw + Math.max(14, Math.floor(24 * scale));
+        leftX += lw + Math.max(14, Math.floor(24 * pxScale));
       }
       const textMaxW = Math.max(120, startX + usedW - leftX);
       const tf = fitCanvasText(ctx, titleText, textMaxW, Math.max(16, Math.floor(footerAvailH * 0.25)), 12, true, true);
@@ -337,10 +378,12 @@
     } else {
       let yCursor = footerTop;
       if (logoImg) {
+        const logoW0 = logoImg.naturalWidth || logoImg.width;
+        const logoH0 = logoImg.naturalHeight || logoImg.height;
         let lh = Math.max(32, Math.floor(footerAvailH * 0.30));
-        let lw = Math.floor(logoImg.naturalWidth * (lh / logoImg.naturalHeight));
+        let lw = Math.floor(logoW0 * (lh / logoH0));
         const maxLw = Math.floor(usedW * 0.45);
-        if (lw > maxLw) { lw = maxLw; lh = Math.max(24, Math.floor(logoImg.naturalHeight * (lw / logoImg.naturalWidth))); }
+        if (lw > maxLw) { lw = maxLw; lh = Math.max(24, Math.floor(logoH0 * (lw / logoW0))); }
         ctx.drawImage(logoImg, Math.floor(cx - lw / 2), yCursor, lw, lh);
         yCursor += lh + Math.max(8, Math.floor(footerAvailH * 0.06));
       }
@@ -359,7 +402,7 @@
       }
     }
     const out = canvas.toDataURL(mimeType, quality);
-    if (mimeType === "image/png" && scale >= 1.0 && out.length > 3_800_000) {
+    if (mimeType === "image/png" && scale > 0.45 && out.length > 3_800_000) {
       return renderCollageDataUrl({
         photoUrls,
         templateId,

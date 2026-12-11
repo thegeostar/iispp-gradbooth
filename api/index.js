@@ -12,14 +12,14 @@ const DEPARTMENTS = [
 ];
 
 const FRAME_TEMPLATES = [
-  { id: "single_1", name: "1 Photo · Classic", slots: 1, cols: 1, rows: 1, width: 1200, height: 1800 },
-  { id: "duo_2", name: "2 Photos · Duo", slots: 2, cols: 1, rows: 2, width: 1200, height: 1800 },
-  { id: "strip_4", name: "4 Photos · Strip", slots: 4, cols: 1, rows: 4, width: 900, height: 2400 },
-  { id: "grid_4", name: "4 Photos · 2×2 Grid", slots: 4, cols: 2, rows: 2, width: 1200, height: 1800 },
-  { id: "grid_6", name: "6 Photos · 2×3 Grid", slots: 6, cols: 2, rows: 3, width: 1200, height: 1800 },
-  { id: "wide_6", name: "6 Photos · 3×2 Wide", slots: 6, cols: 3, rows: 2, width: 1800, height: 1200 },
-  { id: "grid_8", name: "8 Photos · 2×4 Strip", slots: 8, cols: 2, rows: 4, width: 1200, height: 1800 },
-  { id: "wide_8", name: "8 Photos · 4×2 Wide", slots: 8, cols: 4, rows: 2, width: 1800, height: 1200 },
+  { id: "single_1", name: "1 Photo · Classic", slots: 1, cols: 1, rows: 1, width: 2400, height: 3600 },
+  { id: "duo_2", name: "2 Photos · Duo", slots: 2, cols: 1, rows: 2, width: 2400, height: 3600 },
+  { id: "strip_4", name: "4 Photos · Strip", slots: 4, cols: 1, rows: 4, width: 1800, height: 4800 },
+  { id: "grid_4", name: "4 Photos · 2×2 Grid", slots: 4, cols: 2, rows: 2, width: 2400, height: 3600 },
+  { id: "grid_6", name: "6 Photos · 2×3 Grid", slots: 6, cols: 2, rows: 3, width: 2400, height: 3600 },
+  { id: "wide_6", name: "6 Photos · 3×2 Wide", slots: 6, cols: 3, rows: 2, width: 3600, height: 2400 },
+  { id: "grid_8", name: "8 Photos · 2×4 Strip", slots: 8, cols: 2, rows: 4, width: 2400, height: 3600 },
+  { id: "wide_8", name: "8 Photos · 4×2 Wide", slots: 8, cols: 4, rows: 2, width: 3600, height: 2400 },
 ];
 
 const FRAME_THEMES = [

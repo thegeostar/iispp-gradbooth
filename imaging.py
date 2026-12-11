@@ -34,13 +34,24 @@ def _load_font(
     return ImageFont.load_default()
 
 
-@lru_cache(maxsize=1)
-def _load_logo() -> Image.Image | None:
+@lru_cache(maxsize=2)
+def _load_logo(for_dark_bg: bool = False) -> Image.Image | None:
     if not LOGO_PATH.is_file():
         return None
     try:
         with Image.open(LOGO_PATH) as raw_logo:
-            return raw_logo.convert("RGBA")
+            logo = raw_logo.convert("RGBA")
+        if for_dark_bg:
+            # Recolor right-side maroon wordmark to warm ivory; keep crest & gold wave intact.
+            w, h = logo.size
+            cutoff_x = int(w * 0.45)
+            px = logo.load()
+            for y in range(h):
+                for x in range(cutoff_x, w):
+                    r, g, b, a = px[x, y]
+                    if a > 0 and g < 95 and r > g + 25:
+                        px[x, y] = (248, 242, 228, a)
+        return logo
     except OSError:
         return None
 
@@ -333,6 +344,7 @@ def build_collage_image(
     draw = ImageDraw.Draw(canvas)
 
     min_side = min(target_w, target_h)
+    px_scale = min_side / 1200.0
     margin_x = max(24, int(target_w * (0.065 if cols == 1 else 0.048)))
     margin_top = max(24, int(target_h * 0.042))
     is_landscape = target_w > target_h
@@ -341,14 +353,14 @@ def build_collage_image(
     gap = max(10, int(min_side * (0.018 if slots >= 6 else 0.022)))
 
     inset = max(12, int(min_side * 0.018))
-    outer_w = max(2, int(4 * scale))
-    inner_w = max(1, int(2 * scale))
+    outer_w = max(2, int(4 * px_scale))
+    inner_w = max(1, int(2 * px_scale))
     draw.rectangle(
         [inset, inset, target_w - inset, target_h - inset],
         outline=outer_col,
         width=outer_w,
     )
-    inner_gap = max(5, int(10 * scale))
+    inner_gap = max(5, int(10 * px_scale))
     draw.rectangle(
         [inset + inner_gap, inset + inner_gap, target_w - inset - inner_gap, target_h - inset - inner_gap],
         outline=inner_col,
@@ -391,7 +403,7 @@ def build_collage_image(
                 fill=meta_col,
                 font=num_font,
             )
-        border_pad = max(1, int(2 * scale))
+        border_pad = max(1, int(2 * px_scale))
         draw.rectangle(
             [x - border_pad, y - border_pad, x + cell_w + border_pad - 1, y + cell_h + border_pad - 1],
             outline=inner_col,
@@ -400,11 +412,11 @@ def build_collage_image(
 
     # Footer branding: IISPP crest + ceremony title + senior name/department
     footer_top = start_y + used_h + max(10, int(footer_h * 0.08))
-    footer_avail_h = max(40, target_h - inset - inner_gap - footer_top - max(8, int(12 * scale)))
+    footer_avail_h = max(40, target_h - inset - inner_gap - footer_top - max(8, int(12 * px_scale)))
     cx = target_w // 2
     max_text_w = target_w - margin_x * 2 - 16
 
-    logo_img = _load_logo()
+    logo_img = _load_logo(for_dark_bg=(sum(bg) < 380))
 
     title_text = (ceremony_title.strip() or "IISPP Graduation Ceremony").upper()
     has_student = bool(student_name.strip() or student_id.strip())
@@ -429,7 +441,7 @@ def build_collage_image(
             resized_logo = logo_img.resize((lw, lh), Image.Resampling.LANCZOS)
             ly = footer_top + max(0, (footer_avail_h - lh) // 2)
             canvas.paste(resized_logo, (left_x, ly), resized_logo)
-            left_x += lw + max(14, int(24 * scale))
+            left_x += lw + max(14, int(24 * px_scale))
 
         text_max_w = max(120, (start_x + used_w) - left_x)
         title_font, fitted_title = _fit_text(

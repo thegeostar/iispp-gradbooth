@@ -8,291 +8,341 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Team Password Gate (blocks random visitors from viewing team photos) -->
+  <!-- Team Password Gate -->
   <div id="team-login-screen" class="login-screen">
     <div class="login-card">
       <img src="./iispp-logo.png" alt="IISPP" class="login-logo" />
       <h1>IISPP GradBooth</h1>
-      <p class="meta-text">Enter the team password to open the booth and synced photos.</p>
+      <p class="meta-text">Enter the team password to open the booth</p>
       <form id="form-team-login" class="stack-form">
         <div class="field-row">
           <label for="login-password">Team password</label>
-          <input id="login-password" type="password" placeholder="Enter team password" required autocomplete="current-password" />
+          <input id="login-password" type="password" placeholder="Password" required autocomplete="current-password" />
         </div>
         <p id="login-error" class="meta-error hidden"></p>
-        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-lg">Unlock Booth</button>
+        <button id="btn-login-submit" type="submit" class="btn btn-primary btn-lg">Unlock booth</button>
       </form>
-      <p class="login-footnote">Seniors scan their session QR code directly without needing a password.</p>
+      <p class="login-footnote">Seniors scan their session QR without a password</p>
     </div>
   </div>
 
   <div id="app-shell" class="hidden">
-  <header class="topbar">
-    <div class="brand">
-      <img src="./iispp-logo.png" alt="IISPP" class="brand-logo" />
-      <div class="brand-text">
-        <h1>GradBooth</h1>
-        <p id="header-ceremony-title" class="brand-sub">IISPP Graduation Ceremony 2026</p>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./iispp-logo.png" alt="IISPP" class="brand-logo" />
+        <span class="brand-divider" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>GradBooth</h1>
+          <p id="header-ceremony-title" class="brand-sub">IISPP Graduation Ceremony 2026</p>
+        </div>
       </div>
-    </div>
 
-    <nav class="nav-tabs" aria-label="Primary">
-      <button class="nav-tab active" data-tab="capture">Booth</button>
-      <button class="nav-tab" data-tab="sessions">
-        Sessions <span id="badge-session-count" class="count-meta">0</span>
-      </button>
-      <button class="nav-tab" data-tab="roster">Roster</button>
-    </nav>
+      <nav class="nav-tabs" aria-label="Primary">
+        <button class="nav-tab active" data-tab="capture" type="button">Booth</button>
+        <button class="nav-tab" data-tab="sessions" type="button">
+          Sessions <span id="badge-session-count" class="count-meta">0</span>
+        </button>
+        <button class="nav-tab" data-tab="roster" type="button">Roster</button>
+      </nav>
 
-    <div class="header-actions">
-      <button id="btn-sync-now" class="status-btn" title="Sync latest photos across team laptops">
-        <span id="dot-sync" class="status-dot ok"></span>
-        <span id="label-sync">Synced</span>
-      </button>
-      <button id="btn-refresh-devices" class="status-btn" title="Refresh camera connection">
-        <span id="dot-camera" class="status-dot warn"></span>
-        <span id="label-camera">Checking camera</span>
-      </button>
-      <button id="btn-open-settings" class="btn btn-secondary btn-sm">Settings</button>
-      <button id="btn-lock-booth" class="btn btn-ghost btn-sm" title="Lock booth">Lock</button>
-    </div>
-  </header>
+      <div class="header-actions">
+        <button id="btn-sync-now" class="status-btn" type="button" title="Sync latest photos across team laptops">
+          <span id="dot-sync" class="status-dot ok"></span>
+          <span id="label-sync">Synced</span>
+        </button>
+        <button id="btn-refresh-devices" class="status-btn" type="button" title="Refresh camera connection">
+          <span id="dot-camera" class="status-dot warn"></span>
+          <span id="label-camera">Checking camera</span>
+        </button>
+        <button id="btn-open-settings" class="btn btn-secondary btn-sm" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Settings</span>
+        </button>
+        <button id="btn-lock-booth" class="btn btn-ghost btn-sm" type="button" title="Lock booth">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Lock</span>
+        </button>
+      </div>
+    </header>
 
-  <main class="container">
-    <div id="db-warning-banner" class="setup-guide hidden" style="margin-bottom:12px;">
-      <strong>Database not connected:</strong> Add a free Neon Postgres database in Vercel &rarr; Storage &rarr; Create Database, then redeploy.
-    </div>
-    <!-- TAB 1: BOOTH -->
-    <section id="tab-capture" class="tab-panel active">
-      <div class="booth-shell">
-        <!-- Session Cluster Bar -->
-        <div class="session-bar">
-          <div class="session-bar-left">
-            <span id="session-badge" class="session-pill">Session #1</span>
-            <span id="session-shot-count" class="meta-text tabular">0 shots</span>
-            <button id="btn-toggle-tag-bar" class="text-btn">Tag senior</button>
-          </div>
+    <main class="container">
+      <div id="db-warning-banner" class="banner-warn hidden">
+        <strong>Database not connected</strong> Add a Neon Postgres database in Vercel Storage and redeploy
+      </div>
 
-          <div class="step-switcher" role="tablist" aria-label="Booth step">
-            <button id="btn-step-shoot" class="step-btn active" type="button">1. Shoot</button>
-            <button id="btn-step-frame" class="step-btn" type="button">2. Frame &amp; QR</button>
-          </div>
-
-          <div class="session-bar-right">
-            <button id="btn-new-session" class="btn btn-secondary btn-sm" type="button">+ New session</button>
-          </div>
-        </div>
-
-        <!-- Optional collapsible senior tag row -->
-        <div id="quick-tag-bar" class="quick-tag-bar hidden">
-          <select id="roster-quick-select" aria-label="Pick from roster">
-            <option value="">Walk-up (untagged)</option>
-          </select>
-          <input id="input-student-name" type="text" placeholder="Senior name" />
-          <input id="input-student-id" type="text" placeholder="Student ID" />
-          <select id="input-department" aria-label="Department">
-            <option value="">Department</option>
-          </select>
-          <button id="btn-clear-graduate" class="btn btn-ghost btn-sm" type="button">Clear</button>
-        </div>
-
-        <!-- STEP 1: LIVE SHOOTING VIEW -->
-        <div id="booth-shoot-view" class="stage-card">
-          <div class="stage-box" id="stage-box">
-            <video id="webcam-video" autoplay playsinline muted class="hidden"></video>
-            <img id="canon-live-stream" alt="Canon live view" class="hidden" />
-            <canvas id="webcam-canvas" class="hidden"></canvas>
-            <img id="preview-image" alt="Captured shot preview" class="hidden" />
-
-            <div id="preview-empty" class="empty-stage">
-              <img src="./iispp-logo.png" alt="IISPP" class="empty-logo" />
-              <p class="empty-title">Ready for next session</p>
-              <p id="canon-hint-text" class="empty-hint">Connect Canon M50 or 77D over USB, or switch to Webcam / Watch folder / Drag &amp; drop</p>
+      <!-- TAB 1: BOOTH -->
+      <section id="tab-capture" class="tab-panel active">
+        <div class="booth-shell">
+          <!-- Session Bar -->
+          <div class="session-bar">
+            <div class="session-bar-left">
+              <span id="session-badge" class="session-pill tabular">Session #1</span>
+              <span id="session-shot-count" class="meta-text tabular">0 shots</span>
+              <button id="btn-toggle-tag-bar" class="text-btn" type="button">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span id="btn-toggle-tag-bar-label">Tag senior</span>
+              </button>
             </div>
 
-            <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
-              <div class="countdown-stack">
-                <span id="countdown-burst-label" class="countdown-sub hidden"></span>
-                <span id="countdown-number" class="countdown-number">3</span>
+            <div class="step-switcher" role="tablist" aria-label="Booth step">
+              <button id="btn-step-shoot" class="step-btn active" type="button">1. Shoot</button>
+              <button id="btn-step-frame" class="step-btn" type="button">2. Frame &amp; QR</button>
+            </div>
+
+            <div class="session-bar-right">
+              <button id="btn-new-session" class="btn btn-secondary btn-sm" type="button">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <span>New session</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Optional collapsible senior tag row -->
+          <div id="quick-tag-bar" class="quick-tag-bar hidden">
+            <select id="roster-quick-select" aria-label="Pick from roster">
+              <option value="">Walk-up (untagged)</option>
+            </select>
+            <input id="input-student-name" type="text" placeholder="Senior name" />
+            <input id="input-student-id" type="text" placeholder="Student ID" />
+            <select id="input-department" aria-label="Department">
+              <option value="">Department</option>
+            </select>
+            <button id="btn-clear-graduate" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+
+          <!-- STEP 1: LIVE SHOOTING VIEW -->
+          <div id="booth-shoot-view" class="stage-card">
+            <div class="stage-box" id="stage-box">
+              <video id="webcam-video" autoplay playsinline muted class="hidden"></video>
+              <img id="canon-live-stream" alt="Canon live view" class="hidden" />
+              <canvas id="webcam-canvas" class="hidden"></canvas>
+              <img id="preview-image" alt="Captured shot preview" class="hidden" />
+
+              <div class="viewfinder-reticles" aria-hidden="true">
+                <span class="reticle reticle-tl"></span>
+                <span class="reticle reticle-tr"></span>
+                <span class="reticle reticle-bl"></span>
+                <span class="reticle reticle-br"></span>
+              </div>
+
+              <div id="stage-shutter-flash" class="stage-shutter-flash" aria-hidden="true"></div>
+
+              <div id="preview-empty" class="empty-stage">
+                <div class="empty-stage-mark" aria-hidden="true">
+                  <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                </div>
+                <p class="empty-title">Ready for next session</p>
+                <p id="canon-hint-text" class="empty-hint">Connect Canon M50 or 77D over USB, or switch to Webcam / Watch folder / Drag &amp; drop</p>
+                <div class="empty-actions">
+                  <button id="btn-empty-webcam" class="btn-stage-ghost" type="button">Start webcam</button>
+                  <button id="btn-empty-upload" class="btn-stage-ghost" type="button">Upload photos</button>
+                </div>
+              </div>
+
+              <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
+                <div class="countdown-stack">
+                  <span id="countdown-burst-label" class="countdown-sub hidden"></span>
+                  <span id="countdown-number" class="countdown-number">3</span>
+                </div>
+              </div>
+
+              <div class="stage-top-left">
+                <button id="btn-fullscreen-stage" class="stage-chip" type="button" title="Toggle fullscreen stage">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                  <span>Fullscreen</span>
+                </button>
+              </div>
+
+              <div id="stage-view-toggles" class="stage-toggles hidden">
+                <button id="btn-view-live" class="stage-chip active" type="button">Live</button>
+                <button id="btn-view-original" class="stage-chip" type="button">Last shot</button>
               </div>
             </div>
 
-            <div class="stage-top-left">
-              <button id="btn-fullscreen-stage" class="stage-chip" type="button" title="Toggle fullscreen stage">Fullscreen</button>
-            </div>
-
-            <div id="stage-view-toggles" class="stage-toggles hidden">
-              <button id="btn-view-live" class="stage-chip active" type="button">Live</button>
-              <button id="btn-view-original" class="stage-chip" type="button">Last shot</button>
-            </div>
-          </div>
-
-          <div class="action-dock">
-            <div class="dock-left">
-              <select id="select-source" class="control-select" aria-label="Camera source">
-                <option value="canon">Canon USB</option>
-                <option value="webcam">Webcam</option>
-                <option value="upload">Upload photo</option>
-              </select>
-              <select id="select-webcam-device" class="control-select control-select-sm hidden" aria-label="Select webcam"></select>
-              <button id="btn-toggle-tether" class="btn btn-secondary btn-sm" type="button" title="Auto-capture when pressing camera shutter">
-                Tether
-              </button>
-              <button id="btn-watch-folder" class="btn btn-secondary btn-sm" type="button" title="Watch a folder (e.g. Canon EOS Utility) so camera shutter shots appear automatically">
-                Watch folder
-              </button>
-              <input id="file-upload-input" type="file" accept="image/*" multiple hidden />
-            </div>
-
-            <div class="dock-center">
-              <button id="btn-countdown-cycle" class="btn btn-secondary btn-sm" type="button" title="Countdown timer">
-                3s
-              </button>
-              <select id="select-burst" class="control-select control-select-sm" aria-label="Shot mode">
-                <option value="1">1 shot</option>
-                <option value="4">Burst 4</option>
-                <option value="6">Burst 6</option>
-                <option value="8">Burst 8</option>
-              </select>
-              <button id="btn-capture" class="btn btn-primary btn-lg" type="button">
-                <span id="btn-capture-label">Take photo</span>
-                <kbd class="keycap keycap-on-primary">Space</kbd>
-              </button>
-            </div>
-
-            <div class="dock-right">
-              <button id="btn-goto-frame" class="btn btn-secondary" type="button" disabled>
-                Choose Frame &amp; QR &rarr;
-              </button>
-            </div>
-          </div>
-
-          <div class="booth-meta-row">
-            <div class="booth-meta-left">
-              <span id="preview-meta" class="meta-text">Live view</span>
-              <span id="webcam-error" class="meta-error hidden"></span>
-            </div>
-            <div class="booth-meta-right">
-              <span id="stats-summary-inline" class="meta-text tabular">0 sessions · 0 photos</span>
-            </div>
-          </div>
-
-          <div class="session-shots-wrap">
-            <div class="recent-header">
-              <span class="meta-text">This session's shots</span>
-              <span id="session-strip-hint" class="meta-text">Take 4 to 10 shots, then choose your favorites for the frame</span>
-            </div>
-            <div id="session-shots-strip" class="recent-strip"></div>
-          </div>
-        </div>
-
-        <!-- STEP 2: FRAME STUDIO & QR VIEW -->
-        <div id="booth-frame-view" class="studio-card hidden">
-          <div class="studio-layout">
-            <div class="studio-preview-col">
-              <div class="studio-preview-box">
-                <img id="collage-preview-img" alt="Frame preview" />
-                <div id="collage-preview-loading" class="preview-loading hidden">Rendering frame...</div>
+            <div class="action-dock">
+              <div class="dock-left">
+                <select id="select-source" class="control-select" aria-label="Camera source">
+                  <option value="canon">Canon USB</option>
+                  <option value="webcam">Webcam</option>
+                  <option value="upload">Upload photo</option>
+                </select>
+                <select id="select-webcam-device" class="control-select control-select-sm hidden" aria-label="Select webcam"></select>
+                <button id="btn-toggle-tether" class="btn btn-secondary btn-sm" type="button" title="Auto-capture when pressing camera shutter">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  <span id="btn-toggle-tether-label">Tether</span>
+                </button>
+                <button id="btn-watch-folder" class="btn btn-secondary btn-sm" type="button" title="Watch a folder so camera shutter shots appear automatically">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  <span id="btn-watch-folder-label">Watch folder</span>
+                </button>
+                <input id="file-upload-input" type="file" accept="image/*" multiple hidden />
               </div>
-              <div class="studio-preview-actions">
-                <button id="btn-back-to-shoot" class="btn btn-secondary" type="button">&larr; Take more shots</button>
-                <button id="btn-generate-qr" class="btn btn-primary btn-lg" type="button">
-                  Save Frame &amp; Show QR
+
+              <div class="dock-center">
+                <button id="btn-countdown-cycle" class="btn btn-secondary btn-sm" type="button" title="Countdown timer">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 3h6"/></svg>
+                  <span id="btn-countdown-label">3s</span>
+                </button>
+                <select id="select-burst" class="control-select control-select-sm" aria-label="Shot mode">
+                  <option value="1">1 shot</option>
+                  <option value="4">Burst 4</option>
+                  <option value="6">Burst 6</option>
+                  <option value="8">Burst 8</option>
+                </select>
+                <button id="btn-capture" class="btn btn-primary btn-lg" type="button">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  <span id="btn-capture-label">Take photo</span>
+                  <kbd class="keycap keycap-on-primary">Space</kbd>
+                </button>
+              </div>
+
+              <div class="dock-right">
+                <button id="btn-goto-frame" class="btn btn-secondary" type="button" disabled>
+                  <span id="btn-goto-frame-label">Frame &amp; QR</span>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                 </button>
               </div>
             </div>
 
-            <div class="studio-controls-col">
-              <div class="studio-section">
-                <div class="studio-section-head">
-                  <h3>1. Choose Frame Layout</h3>
-                  <span id="frame-slot-summary" class="meta-text tabular">0 / 6 selected</span>
+            <div class="booth-meta-row">
+              <div class="booth-meta-left">
+                <span id="preview-meta" class="meta-text">Ready to shoot</span>
+                <span id="webcam-error" class="meta-error hidden"></span>
+              </div>
+              <div class="booth-meta-right">
+                <span id="stats-summary-inline" class="meta-text tabular">0 sessions · 0 photos</span>
+              </div>
+            </div>
+
+            <div class="session-shots-wrap">
+              <div class="recent-header">
+                <span class="meta-text">Session filmstrip</span>
+                <span id="session-strip-hint" class="meta-text">Click any shot to inspect</span>
+              </div>
+              <div id="session-shots-strip" class="recent-strip"></div>
+            </div>
+          </div>
+
+          <!-- STEP 2: FRAME STUDIO & QR VIEW -->
+          <div id="booth-frame-view" class="studio-card hidden">
+            <div class="studio-layout">
+              <div class="studio-preview-col">
+                <div class="studio-preview-box">
+                  <img id="collage-preview-img" alt="Frame preview" />
+                  <div id="collage-preview-loading" class="preview-loading hidden">Rendering</div>
                 </div>
-                <div id="frame-template-grid" class="template-grid"></div>
+                <div class="studio-preview-actions">
+                  <button id="btn-back-to-shoot" class="btn btn-secondary" type="button">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+                    <span>More shots</span>
+                  </button>
+                  <button id="btn-generate-qr" class="btn btn-primary btn-lg" type="button">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6"/></svg>
+                    <span id="btn-generate-qr-label">Save frame &amp; show QR</span>
+                  </button>
+                </div>
               </div>
 
-              <div class="studio-section">
-                <div class="studio-section-head">
-                  <h3>2. Frame Style</h3>
-                </div>
-                <div id="frame-theme-row" class="theme-row"></div>
-              </div>
-
-              <div class="studio-section">
-                <div class="studio-section-head">
-                  <h3>3. Pick Photos for Slots</h3>
-                  <div class="btn-group">
-                    <button id="btn-autopick-photos" class="btn btn-ghost btn-sm" type="button">Auto-pick</button>
-                    <button id="btn-clear-selected" class="btn btn-ghost btn-sm" type="button">Clear</button>
+              <div class="studio-controls-col">
+                <div class="studio-section">
+                  <div class="studio-section-head">
+                    <h3>Layout</h3>
+                    <span id="frame-slot-summary" class="meta-text tabular">0 / 6 selected</span>
                   </div>
+                  <div id="frame-template-grid" class="template-grid"></div>
                 </div>
-                <div id="studio-photo-picker" class="picker-grid"></div>
+
+                <div class="studio-section">
+                  <div class="studio-section-head">
+                    <h3>Frame style</h3>
+                  </div>
+                  <div id="frame-theme-row" class="theme-row"></div>
+                </div>
+
+                <div class="studio-section">
+                  <div class="studio-section-head">
+                    <h3>Photos</h3>
+                    <div class="btn-group">
+                      <button id="btn-autopick-photos" class="btn btn-ghost btn-sm" type="button">Auto-pick</button>
+                      <button id="btn-clear-selected" class="btn btn-ghost btn-sm" type="button">Clear</button>
+                    </div>
+                  </div>
+                  <div id="studio-photo-picker" class="picker-grid"></div>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- TAB 2: SESSIONS (CLUSTERS) -->
-    <section id="tab-sessions" class="tab-panel">
-      <div class="card toolbar-card">
-        <div class="toolbar-left">
-          <input id="sessions-search" type="search" placeholder="Search sessions or senior name" />
-          <select id="sessions-department" class="toolbar-select" aria-label="Department">
-            <option value="">All departments</option>
-          </select>
-        </div>
-        <div class="toolbar-right">
-          <a href="./api/export/csv" class="btn btn-secondary btn-sm">Export CSV</a>
-          <a href="./api/export/zip" class="btn btn-primary btn-sm">Export ZIP</a>
-        </div>
-      </div>
-
-      <div id="sessions-grid" class="sessions-grid"></div>
-      <div id="sessions-empty" class="card empty-card hidden">
-        <p>No photo sessions yet. Start shooting in the Booth tab.</p>
-      </div>
-    </section>
-
-    <!-- TAB 3: ROSTER -->
-    <section id="tab-roster" class="tab-panel">
-      <div class="card">
-        <div class="section-header">
-          <h2>Graduate roster</h2>
-          <button id="btn-open-csv-modal" class="btn btn-secondary btn-sm" type="button">Import CSV</button>
+      <!-- TAB 2: SESSIONS -->
+      <section id="tab-sessions" class="tab-panel">
+        <div class="card toolbar-card">
+          <div class="toolbar-left">
+            <input id="sessions-search" type="search" placeholder="Search sessions" />
+            <select id="sessions-department" class="toolbar-select" aria-label="Department">
+              <option value="">All departments</option>
+            </select>
+          </div>
+          <div class="toolbar-right">
+            <a href="./api/export/csv" class="btn btn-secondary btn-sm">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>Export CSV</span>
+            </a>
+            <a href="./api/export/zip" class="btn btn-primary btn-sm">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>Export ZIP</span>
+            </a>
+          </div>
         </div>
 
-        <form id="form-add-graduate" class="inline-form">
-          <input id="new-grad-id" type="text" placeholder="Student ID" required />
-          <input id="new-grad-name" type="text" placeholder="Full name" required />
-          <select id="new-grad-department" required>
-            <option value="">Department</option>
-          </select>
-          <button type="submit" class="btn btn-primary btn-sm">Add</button>
-        </form>
-
-        <div class="field-row">
-          <input id="roster-search" type="search" placeholder="Filter roster" />
+        <div id="sessions-grid" class="sessions-grid"></div>
+        <div id="sessions-empty" class="card empty-card hidden">
+          <p>No photo sessions yet. Start shooting in the Booth tab</p>
         </div>
+      </section>
 
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Student ID</th>
-                <th>Name</th>
-                <th>Department</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="roster-tbody"></tbody>
-          </table>
+      <!-- TAB 3: ROSTER -->
+      <section id="tab-roster" class="tab-panel">
+        <div class="card">
+          <div class="section-header">
+            <h2>Graduate roster</h2>
+            <button id="btn-open-csv-modal" class="btn btn-secondary btn-sm" type="button">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+              <span>Import CSV</span>
+            </button>
+          </div>
+
+          <form id="form-add-graduate" class="inline-form">
+            <input id="new-grad-id" type="text" placeholder="Student ID" required />
+            <input id="new-grad-name" type="text" placeholder="Full name" required />
+            <select id="new-grad-department" required>
+              <option value="">Department</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">Add</button>
+          </form>
+
+          <div class="field-row">
+            <input id="roster-search" type="search" placeholder="Search roster" />
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Student ID</th>
+                  <th>Name</th>
+                  <th>Department</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="roster-tbody"></tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
+    </main>
   </div>
 
   <!-- QR Share Modal -->
@@ -300,8 +350,8 @@
     <div class="modal modal-wide">
       <div class="modal-header">
         <div>
-          <h3 id="qr-modal-title">Scan QR to download photo</h3>
-          <p id="qr-modal-sub" class="meta-text">Point phone camera at the QR code (no password required)</p>
+          <h3 id="qr-modal-title">Scan QR to download</h3>
+          <p id="qr-modal-sub" class="meta-text">Point phone camera at the QR code · no password required</p>
         </div>
         <button class="btn btn-ghost btn-sm modal-close" data-close="modal-qr" type="button">Close</button>
       </div>
@@ -310,18 +360,18 @@
           <img id="qr-collage-img" alt="Final framed photo" />
         </div>
         <div class="qr-code-panel">
-          <span id="qr-source-badge" class="qr-badge">Scan QR to Download (No Password Needed)</span>
+          <span id="qr-source-badge" class="qr-badge">Ready to scan</span>
           <div id="qr-svg-wrap" class="qr-svg-wrap">
             <img id="qr-code-img" alt="Download QR code" />
           </div>
           <p id="qr-share-url-text" class="qr-url-text"></p>
           <p id="qr-drive-note" class="meta-text qr-note hidden"></p>
           <div class="qr-actions">
-            <button id="btn-copy-share-url" class="btn btn-secondary btn-sm" type="button">Copy Photo Link</button>
-            <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save Photo</a>
+            <button id="btn-copy-share-url" class="btn btn-secondary btn-sm" type="button">Copy link</button>
+            <a id="link-download-collage" class="btn btn-secondary btn-sm" download>Save photo</a>
           </div>
           <button id="btn-qr-next-senior" class="btn btn-primary btn-lg qr-next-btn" type="button">
-            Next Senior (New Session)
+            Next senior
           </button>
         </div>
       </div>
@@ -332,7 +382,7 @@
   <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal modal-wide">
       <div class="modal-header">
-        <h3>Booth Settings</h3>
+        <h3>Settings</h3>
         <button class="btn btn-ghost btn-sm modal-close" data-close="modal-settings" type="button">Close</button>
       </div>
       <form id="form-settings" class="modal-body stack-form">
@@ -368,25 +418,25 @@
 
         <label class="check-label">
           <input id="set-share-include-originals" type="checkbox" checked />
-          <span>Include individual shots on the senior's QR download page</span>
+          <span>Include individual shots on the senior QR page</span>
         </label>
 
         <div id="local-cloud-sync-row" class="field-row hidden">
-          <label for="set-cloud-sync-url">Cloud Booth URL (optional — push local Canon USB shots to hosted website)</label>
+          <label for="set-cloud-sync-url">Cloud Booth URL (push local Canon USB shots to hosted website)</label>
           <input id="set-cloud-sync-url" type="url" placeholder="https://your-booth.vercel.app" />
         </div>
 
         <hr class="divider" />
 
         <details class="setup-guide">
-          <summary>Canon Camera Setup (Windows / macOS / Linux)</summary>
-          <div class="meta-text" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;">
-            <p><strong>1. Physical Shutter Auto-Import (Windows &amp; macOS):</strong> Open Canon EOS Utility (save shots to a computer folder), then click <strong>Watch folder</strong> in the Booth bar and pick that folder. Every shutter click imports automatically.</p>
-            <p><strong>2. Live View in Browser (Windows &amp; macOS):</strong> Install Canon EOS Webcam Utility, then choose <strong>Webcam</strong> in the Booth source selector.</p>
-            <p><strong>3. Local Canon USB Bridge (optional):</strong> If running <code>Start_Photo_Booth.command</code> / <code>.bat</code> / <code>python3 app.py</code> on this laptop, connect below:</p>
-            <div class="btn-group">
-              <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" style="flex:1;" />
-              <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check local bridge</button>
+          <summary>Canon camera setup (Windows, macOS, Linux)</summary>
+          <div class="setup-guide-body">
+            <p><strong>1. Physical shutter auto-import (Windows &amp; macOS):</strong> Open Canon EOS Utility to save shots to a folder, then click <strong>Watch folder</strong> in the Booth bar and select that folder.</p>
+            <p><strong>2. Live view in browser (Windows &amp; macOS):</strong> Install Canon EOS Webcam Utility, then choose <strong>Webcam</strong> in the source selector.</p>
+            <p><strong>3. Local Canon USB bridge (optional):</strong> If running <code>Start_Photo_Booth</code> on this laptop, connect below:</p>
+            <div class="bridge-row">
+              <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" />
+              <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check bridge</button>
             </div>
             <span id="bridge-status-text" class="meta-text"></span>
           </div>

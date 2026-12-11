@@ -68,6 +68,20 @@
       .replaceAll("'", "&#39;");
   }
 
+  function setBtnLabel(labelId, fallbackId, text) {
+    const el = $(labelId) || $(fallbackId);
+    if (el) el.textContent = text;
+  }
+
+  function triggerShutterFlash() {
+    const el = $("stage-shutter-flash");
+    if (!el) return;
+    el.classList.add("flash");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => el.classList.remove("flash"));
+    });
+  }
+
   function showToast(message, type = "info") {
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
@@ -351,13 +365,13 @@
     const isCanon = currentMode() === "canon";
     tetherBtn.classList.toggle("hidden", !isCanon || !hasCanonSupport);
     tetherBtn.classList.toggle("active", Boolean(cam.tether_running));
-    tetherBtn.textContent = cam.tether_running ? "Stop tether" : "Tether";
+    setBtnLabel("btn-toggle-tether-label", "btn-toggle-tether", cam.tether_running ? "Stop tether" : "Tether");
     tetherBtn.disabled = !cam.gphoto2_installed;
 
     const watchBtn = $("btn-watch-folder");
     if (watchBtn) {
       watchBtn.classList.toggle("active", watchActive);
-      watchBtn.textContent = watchActive ? "Stop watching" : "Watch folder";
+      setBtnLabel("btn-watch-folder-label", "btn-watch-folder", watchActive ? "Stop watching" : "Watch folder");
     }
 
     const webDevSel = $("select-webcam-device");
@@ -441,7 +455,7 @@
     }
 
     const sec = Number(s.countdown_seconds ?? 3);
-    $("btn-countdown-cycle").textContent = sec > 0 ? `${sec}s` : "Instant";
+    setBtnLabel("btn-countdown-label", "btn-countdown-cycle", sec > 0 ? `${sec}s` : "Instant");
   }
 
   // ------------------------------------------------------------------
@@ -728,10 +742,13 @@
       ? sess.student_name
         ? `Session #${sess.session_number} · ${sess.student_name}`
         : `Session #${sess.session_number}`
-      : "New Session";
+      : "New session";
     $("session-badge").textContent = title;
     $("session-shot-count").textContent = `${count} ${count === 1 ? "shot" : "shots"}`;
-    $("btn-goto-frame").disabled = count === 0;
+    const gotoBtn = $("btn-goto-frame");
+    gotoBtn.disabled = count === 0;
+    gotoBtn.classList.toggle("is-ready", count > 0);
+    setBtnLabel("btn-goto-frame-label", "btn-goto-frame", count > 0 ? `Frame & QR (${count})` : "Frame & QR");
     $("btn-step-frame").disabled = count === 0;
   }
 
@@ -740,7 +757,7 @@
     strip.innerHTML = "";
     const photos = state.activeSession?.photos || [];
     if (photos.length === 0) {
-      strip.innerHTML = '<span class="meta-text">No shots in this session yet. Press Space or click Take photo.</span>';
+      strip.innerHTML = '<span class="meta-text">No shots yet. Press Space or click Take photo</span>';
       return;
     }
     photos.forEach((photo, idx) => {
@@ -854,6 +871,7 @@
     }
 
     if (res?.photo) {
+      triggerShutterFlash();
       state.activePhotoId = res.photo.id;
       if (!state.activeSession.photos) state.activeSession.photos = [];
       state.activeSession.photos.push(res.photo);
@@ -921,7 +939,7 @@
       }
 
       if (totalShots > 1 && !state.burstAbort && (state.activeSession?.photos?.length || 0) >= totalShots) {
-        showToast(`${totalShots} shots captured! Choose your frame.`);
+        showToast(`${totalShots} shots captured. Choose your frame`);
         const matchTpl = state.frameTemplates.find((t) => t.slots === totalShots);
         if (matchTpl) state.selectedTemplate = matchTpl.id;
         setBoothStep("frame");
@@ -1107,7 +1125,8 @@
     picker.innerHTML = "";
     const photos = state.activeSession?.photos || [];
     const slots = currentTemplateObj().slots;
-    $("frame-slot-summary").textContent = `${state.selectedPhotoIds.length} / ${slots} slots filled`;
+    picker.classList.toggle("is-full", state.selectedPhotoIds.length >= slots);
+    $("frame-slot-summary").textContent = `${state.selectedPhotoIds.length} / ${slots} selected`;
 
     photos.forEach((photo, idx) => {
       const order = state.selectedPhotoIds.indexOf(photo.id);
@@ -1201,9 +1220,9 @@
     }
 
     const btn = $("btn-generate-qr");
-    const prevText = btn.textContent;
+    const prevText = ($("btn-generate-qr-label") || btn).textContent;
     btn.disabled = true;
-    btn.textContent = "Saving frame...";
+    setBtnLabel("btn-generate-qr-label", "btn-generate-qr", "Saving frame...");
 
     try {
       const tag = currentGraduatePayload();
@@ -1238,13 +1257,13 @@
       renderStats(res.stats);
       renderSessionHeader();
       refreshSessionsIfVisible();
-      showToast("Frame saved! QR ready.");
+      showToast("Frame saved. QR ready");
       openQRModal(res.session);
     } catch (err) {
       showToast(err.message, "error");
     } finally {
       btn.disabled = false;
-      btn.textContent = prevText;
+      setBtnLabel("btn-generate-qr-label", "btn-generate-qr", prevText);
     }
   }
 
@@ -1263,7 +1282,7 @@
     const copyBtn = $("btn-copy-share-url");
 
     if (session.share_url && session.qr_url) {
-      badge.textContent = "Scan QR to Download (No Password Needed)";
+      badge.textContent = "Ready to scan";
       badge.className = "qr-badge";
       const baseQr = session.qr_url.startsWith("/") ? `.${session.qr_url}` : session.qr_url;
       $("qr-code-img").src = `${baseQr}&t=${Date.now()}`;
@@ -1273,11 +1292,11 @@
       note.classList.add("hidden");
       copyBtn.classList.remove("hidden");
     } else {
-      badge.textContent = "Save Frame First";
+      badge.textContent = "Save frame first";
       badge.className = "qr-badge wifi";
       qrWrap.classList.add("hidden");
       urlText.classList.add("hidden");
-      note.textContent = "Click Save Frame & Show QR to generate this senior's download link.";
+      note.textContent = "Save the frame to generate this senior's download link";
       note.classList.remove("hidden");
       copyBtn.classList.add("hidden");
     }
@@ -1358,17 +1377,17 @@
       const displayTitle = sess.student_name
         ? `#${sess.session_number} · ${sess.student_name}`
         : `Session #${sess.session_number}`;
-      const badgeCls = sess.collage_url ? "qr-badge" : "qr-badge wifi";
-      const badgeLabel = sess.collage_url ? "QR Ready" : "Unframed";
+      const statusDot = sess.collage_url ? "ok" : "warn";
+      const badgeLabel = sess.collage_url ? "QR ready" : "Unframed";
 
       card.innerHTML = `
         <div class="session-card-media" data-act="open">${mediaHtml}</div>
         <div class="session-card-body">
           <div class="session-card-top">
             <span class="session-card-title">${escapeHtml(displayTitle)}</span>
-            <span class="${badgeCls}">${badgeLabel}</span>
+            <span class="status-indicator"><span class="status-dot ${statusDot}"></span>${badgeLabel}</span>
           </div>
-          <div class="meta-text">${escapeHtml(
+          <div class="meta-text tabular">${escapeHtml(
             [
               `${sess.photo_count} shots`,
               sess.department,
@@ -1378,8 +1397,8 @@
               .join(" · ")
           )}</div>
           <div class="session-card-actions">
-            <button class="btn btn-secondary btn-sm" data-act="open" type="button">Open / Frame</button>
-            <button class="btn btn-primary btn-sm" data-act="qr" type="button" ${sess.photo_count === 0 ? "disabled" : ""}>Show QR</button>
+            <button class="btn btn-secondary btn-sm" data-act="open" type="button">Open</button>
+            <button class="btn btn-primary btn-sm" data-act="qr" type="button" ${sess.photo_count === 0 ? "disabled" : ""}>QR</button>
             <button class="btn btn-danger btn-sm" data-act="del" type="button">Delete</button>
           </div>
         </div>
@@ -1471,12 +1490,13 @@
     }
     for (const g of state.graduates) {
       const tr = document.createElement("tr");
-      const cls = g.status === "printed" ? "ok" : g.status === "photographed" ? "" : "warn";
+      const dotCls = g.status === "printed" ? "ok" : g.status === "photographed" ? "" : "warn";
+      const statusLabel = g.status ? g.status.charAt(0).toUpperCase() + g.status.slice(1) : "Waiting";
       tr.innerHTML = `
-        <td class="tabular">${escapeHtml(g.student_id)}</td>
+        <td class="tabular mono">${escapeHtml(g.student_id)}</td>
         <td>${escapeHtml(g.full_name)}</td>
         <td>${escapeHtml(g.department)}</td>
-        <td><span class="status-text ${cls}">${escapeHtml(g.status)}</span></td>
+        <td><span class="status-indicator"><span class="status-dot ${dotCls}"></span>${escapeHtml(statusLabel)}</span></td>
         <td>
           <div class="btn-group">
             <button class="btn btn-secondary btn-sm" data-act="pick" type="button">Start session</button>
@@ -1491,6 +1511,7 @@
         $("input-student-name").value = g.full_name || "";
         $("input-department").value = g.department || "";
         $("quick-tag-bar").classList.remove("hidden");
+        setBtnLabel("btn-toggle-tag-bar-label", "btn-toggle-tag-bar", "Hide tag");
         await syncTagToActiveSession();
         switchTab("capture");
       });
@@ -1533,7 +1554,7 @@
         errEl.classList.remove("hidden");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Unlock Booth";
+        btn.textContent = "Unlock booth";
       }
     });
 
@@ -1571,6 +1592,7 @@
           const session = await ensureActiveSession();
           const uploaded = await uploadPhotoBlobOrUrl(file, session.id, `Folder (${folderName})`);
           if (uploaded?.photo) {
+            triggerShutterFlash();
             state.activePhotoId = uploaded.photo.id;
             if (!state.activeSession.photos) state.activeSession.photos = [];
             state.activeSession.photos.push(uploaded.photo);
@@ -1665,8 +1687,14 @@
     $("btn-toggle-tag-bar").addEventListener("click", () => {
       const bar = $("quick-tag-bar");
       const hidden = bar.classList.toggle("hidden");
-      $("btn-toggle-tag-bar").textContent = hidden ? "Tag senior" : "Hide tag";
+      setBtnLabel("btn-toggle-tag-bar-label", "btn-toggle-tag-bar", hidden ? "Tag senior" : "Hide tag");
     });
+
+    $("btn-empty-webcam")?.addEventListener("click", () => {
+      $("select-source").value = "webcam";
+      setSource("webcam");
+    });
+    $("btn-empty-upload")?.addEventListener("click", () => $("file-upload-input").click());
 
     $("roster-quick-select").addEventListener("change", (e) => {
       const grad = state.graduates.find((g) => String(g.id) === e.target.value);
@@ -1769,7 +1797,7 @@
         msgEl.textContent = `Connected to local Canon bridge at ${res.url}`;
         await loadStatus();
         connectEventStream();
-        showToast("Local Canon bridge connected!");
+        showToast("Local Canon bridge connected");
       } else {
         msgEl.textContent = `No local bridge found at ${res.url}. Run Start_Photo_Booth first, or use Watch folder / Webcam.`;
       }
@@ -1834,9 +1862,15 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.code === "Escape" && state.burstRunning) {
-        state.burstAbort = true;
-        return;
+      if (e.code === "Escape") {
+        if (state.burstRunning) {
+          state.burstAbort = true;
+          return;
+        }
+        if (isAnyModalOpen()) {
+          document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((el) => el.classList.add("hidden"));
+          return;
+        }
       }
       if (isAnyModalOpen()) return;
       const tag = document.activeElement?.tagName;
@@ -1896,6 +1930,7 @@
           state.activeSession.photo_count = state.activeSession.photos.length;
         }
         state.activePhotoId = msg.photo.id;
+        triggerShutterFlash();
         renderSessionHeader();
         renderSessionStrip();
 

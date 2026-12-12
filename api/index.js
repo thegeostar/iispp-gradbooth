@@ -435,10 +435,12 @@ async function handler(req, res) {
 
   // Public auth status & login/logout endpoints
   if (path === "/api/auth/me" && method === "GET") {
+    const authed = isAuthenticated(req);
     sendJson(res, 200, {
-      authenticated: isAuthenticated(req),
+      authenticated: authed,
       backend: "vercel-postgres",
       db_configured: dbConfigured,
+      ...(authed ? { token: makeAuthToken(getTeamPassword()) } : {}),
     });
     return;
   }

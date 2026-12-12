@@ -432,6 +432,9 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             hdr_tok = self.headers.get("X-Team-Token", "")
             if hdr_tok and hmac.compare_digest(hdr_tok, expected_token):
                 return True
+            query_tok = parse_qs(urlparse(self.path).query).get("token", [""])[0]
+            if query_tok and hmac.compare_digest(query_tok, expected_token):
+                return True
             raw_cookie = self.headers.get("Cookie", "")
             if raw_cookie:
                 cookie = SimpleCookie()
@@ -641,7 +644,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if path == "/" or path == "/index.html":
                 self._serve_static("index.html")
                 return
-            if path in {"/styles.css", "/app.js", "/standalone.js", "/qrcode.js", "/iispp-logo.png"}:
+            if path in {"/styles.css", "/app.js", "/standalone.js", "/webusb-canon.js", "/qrcode.js", "/iispp-logo.png"}:
                 self._serve_static(path.lstrip("/"))
                 return
             if path == "/favicon.ico":
@@ -664,14 +667,15 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/auth/me":
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "authenticated": self._is_authenticated(),
-                        "backend": "local-sqlite",
-                        "db_configured": True,
-                    },
-                )
+                authed = self._is_authenticated()
+                payload: dict[str, Any] = {
+                    "authenticated": authed,
+                    "backend": "local-sqlite",
+                    "db_configured": True,
+                }
+                if authed:
+                    payload["token"] = _make_auth_token(_team_password())
+                self._send_json(HTTPStatus.OK, payload)
                 return
 
             if not self._require_auth():

@@ -424,8 +424,13 @@
     backend: "local-sqlite",
     authenticated: false,
     dbConfigured: true,
+    authToken: "",
     bridgeConnected: false,
     bridgeUrl: localStorage.getItem("gradbooth_bridge_url") || "http://127.0.0.1:8000",
+    webUsbSupported: Boolean(window.CanonWebUSB?.isSupported?.()),
+    webUsb: window.CanonWebUSB ? new window.CanonWebUSB.CanonWebUsbController() : null,
+    onWebUsbShutter: null,
+    onWebUsbDisconnect: null,
     _folderWatch: null,
 
     async init() {
@@ -439,53 +444,70 @@
           this.backend = data.backend || "vercel-postgres";
           this.authenticated = Boolean(data.authenticated);
           this.dbConfigured = data.db_configured !== false;
+          this.authToken = data.authenticated ? (data.token || "") : "";
         }
       } catch {
         this.backend = "offline";
       }
       if (this.backend === "vercel-postgres") {
         await this.checkBridge();
+        if (!this.bridgeConnected && this.webUsb) {
+          await this.webUsb.tryAutoReconnect().catch(() => false);
+        }
       }
       return { backend: this.backend, authenticated: this.authenticated, dbConfigured: this.dbConfigured };
     },
 
+    bridgeHeaders() {
+      return this.authToken ? { "X-Team-Token": this.authToken } : {};
+    },
+
+    async fetchBridgePhotoBlob(originalUrl) {
+      const base = this.bridgeUrl.replace(/\/+$/, "");
+      const pathPart = String(originalUrl || "").startsWith("/") ? originalUrl : `/${originalUrl}`;
+      const sep = pathPart.includes("?") ? "&" : "?";
+      const tokenQs = this.authToken ? `${sep}token=${encodeURIComponent(this.authToken)}` : "";
+      const res = await fetch(`${base}${pathPart}${tokenQs}`, { credentials: "include" });
+      if (!res.ok) {
+        throw new Error(`Failed to fetch photo from local bridge (${res.status})`);
+      }
+      return res.blob();
+    },
+
     async checkBridge(customUrl) {
       const target = String(customUrl || this.bridgeUrl || "http://127.0.0.1:8000").replace(/\/+$/, "");
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 1000);
-        const res = await fetch(`${target}/api/auth/me`, { credentials: "include", signal: ctrl.signal });
-        clearTimeout(t);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.backend === "local-sqlite") {
-            this.bridgeConnected = true;
-            this.bridgeUrl = target;
-            localStorage.setItem("gradbooth_bridge_url", target);
-            return { connected: true, url: target };
+      const candidates = [target];
+      if (!customUrl && target === "http://127.0.0.1:8000") {
+        candidates.push("http://localhost:8000");
+      }
+      for (const candidate of candidates) {
+        try {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 1100);
+          const res = await fetch(`${candidate}/api/auth/me`, { credentials: "include", signal: ctrl.signal });
+          clearTimeout(t);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.backend === "local-sqlite") {
+              this.bridgeConnected = true;
+              this.bridgeUrl = candidate;
+              localStorage.setItem("gradbooth_bridge_url", candidate);
+              return { connected: true, url: candidate };
+            }
           }
+        } catch {
+          // local bridge not running at this candidate
         }
-      } catch {
-        // local bridge not running
       }
       this.bridgeConnected = false;
       return { connected: false, url: target };
     },
 
-    async request(url, options = {}) {
-      const cleanUrl = url.startsWith("/") ? `.${url}` : url;
-      let targetUrl = cleanUrl;
-      let creds = "same-origin";
-
-      if (this.backend === "vercel-postgres" && this.bridgeConnected && (cleanUrl.startsWith("./api/capture") && !cleanUrl.includes("/upload") || cleanUrl.startsWith("./api/camera/"))) {
-        targetUrl = `${this.bridgeUrl}${url.startsWith("/") ? url : `/${url}`}`;
-        creds = "include";
-      }
-
+    async _rawFetchJson(targetUrl, creds, options = {}) {
       const res = await fetch(targetUrl, {
         credentials: creds,
-        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
         ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -497,16 +519,193 @@
       return data;
     },
 
+    async request(url, options = {}) {
+      const cleanUrl = url.startsWith("/") ? `.${url}` : url;
+      const method = String(options.method || "GET").toUpperCase();
+
+      if (this.backend === "vercel-postgres") {
+        if (cleanUrl === "./api/status" && method === "GET") {
+          const data = await this._rawFetchJson(cleanUrl, "same-origin", options);
+          data.camera = data.camera || {};
+          if (this.bridgeConnected) {
+            try {
+              const bridgeData = await this._rawFetchJson(`${this.bridgeUrl}/api/status`, "include", {
+                method: "GET",
+                headers: this.bridgeHeaders(),
+              });
+              if (bridgeData?.camera) {
+                const bridgeCams = (bridgeData.camera.cameras || []).map((c) => ({
+                  ...c,
+                  transport: "bridge",
+                }));
+                data.camera = { ...bridgeData.camera, cameras: bridgeCams };
+              }
+            } catch (err) {
+              if (!err.status) this.bridgeConnected = false;
+            }
+          }
+          if (!this.bridgeConnected && this.webUsb?.connected) {
+            data.camera = this.webUsb.getStatus();
+          }
+          data.camera.webusb_supported = this.webUsbSupported;
+          data.camera.bridge_connected = this.bridgeConnected;
+          if (!data.camera.connected) {
+            data.camera.hint = this.webUsbSupported
+              ? "Click 'Connect Canon USB' (Chrome/Edge), switch to Webcam / EOS Webcam Utility, or use Watch folder / Drag & drop."
+              : "Use Webcam / EOS Webcam Utility, Watch folder, or Drag & drop photos.";
+          }
+          return data;
+        }
+
+        if (cleanUrl === "./api/capture" && method === "POST") {
+          let reqBody = {};
+          try {
+            reqBody = JSON.parse(options.body || "{}");
+          } catch {
+            reqBody = {};
+          }
+          if (this.webUsb?.connected && (reqBody.camera_port === "webusb" || !this.bridgeConnected)) {
+            const shot = await this.webUsb.capturePhoto();
+            const compressed = await compressForUpload(shot.blob);
+            return this._rawFetchJson("./api/capture/upload", "same-origin", {
+              method: "POST",
+              body: JSON.stringify({
+                session_id: reqBody.session_id,
+                graduate_id: reqBody.graduate_id,
+                student_id: reqBody.student_id || "",
+                student_name: reqBody.student_name || "",
+                department: reqBody.department || "",
+                source: shot.label || "Canon USB",
+                frame_enabled: false,
+                auto_print: false,
+                ...compressed,
+              }),
+            });
+          }
+          if (this.bridgeConnected) {
+            const bridgeRes = await this._rawFetchJson(`${this.bridgeUrl}/api/capture`, "include", {
+              method: "POST",
+              headers: this.bridgeHeaders(),
+              body: JSON.stringify({ ...reqBody, graduate_id: null }),
+            });
+            const blob = await this.fetchBridgePhotoBlob(bridgeRes.photo.original_url);
+            const compressed = await compressForUpload(blob);
+            return this._rawFetchJson("./api/capture/upload", "same-origin", {
+              method: "POST",
+              body: JSON.stringify({
+                session_id: reqBody.session_id,
+                graduate_id: reqBody.graduate_id,
+                student_id: reqBody.student_id || "",
+                student_name: reqBody.student_name || "",
+                department: reqBody.department || "",
+                source: bridgeRes.photo?.source || "Canon USB",
+                frame_enabled: false,
+                auto_print: false,
+                ...compressed,
+              }),
+            });
+          }
+          throw new Error("No Canon USB camera connected. Click 'Connect Canon USB', switch to Webcam, or use Watch folder.");
+        }
+
+        if (cleanUrl === "./api/camera/tether" && method === "POST") {
+          if (this.bridgeConnected) {
+            return this._rawFetchJson(`${this.bridgeUrl}/api/camera/tether`, "include", {
+              ...options,
+              headers: { ...this.bridgeHeaders(), ...(options.headers || {}) },
+            });
+          }
+          if (this.webUsb?.connected) {
+            let reqBody = {};
+            try {
+              reqBody = JSON.parse(options.body || "{}");
+            } catch {
+              reqBody = {};
+            }
+            this.webUsb.setTetherRunning(Boolean(reqBody.enabled));
+            return { camera: this.webUsb.getStatus() };
+          }
+        }
+      }
+
+      let targetUrl = cleanUrl;
+      let creds = "same-origin";
+      let extraHeaders = {};
+
+      if (this.backend === "vercel-postgres" && this.bridgeConnected && cleanUrl.startsWith("./api/camera/")) {
+        targetUrl = `${this.bridgeUrl}${url.startsWith("/") ? url : `/${url}`}`;
+        creds = "include";
+        extraHeaders = this.bridgeHeaders();
+      }
+
+      const data = await this._rawFetchJson(targetUrl, creds, {
+        ...options,
+        headers: { ...extraHeaders, ...(options.headers || {}) },
+      });
+
+      if (cleanUrl === "./api/auth/login" && method === "POST") {
+        this.authToken = data.token || "";
+        if (this.backend === "vercel-postgres" && !this.bridgeConnected) {
+          await this.checkBridge();
+        }
+      } else if (cleanUrl === "./api/auth/logout" && method === "POST") {
+        this.authToken = "";
+      }
+      return data;
+    },
+
+    isWebUsbConnected() {
+      return Boolean(this.webUsb?.connected);
+    },
+
+    setWebUsbCallbacks(onShutterPhoto, onDisconnect) {
+      this.onWebUsbShutter = onShutterPhoto || null;
+      this.onWebUsbDisconnect = onDisconnect || null;
+      if (this.webUsb) {
+        this.webUsb.onShutterPhoto = this.onWebUsbShutter;
+        this.webUsb.onDisconnect = this.onWebUsbDisconnect;
+      }
+    },
+
+    async connectWebUsb(onShutterPhoto, onDisconnect) {
+      if (!this.webUsb) {
+        throw new Error("Direct Canon USB requires Chrome or Edge over HTTPS / localhost.");
+      }
+      this.setWebUsbCallbacks(onShutterPhoto, onDisconnect);
+      return this.webUsb.requestAndConnect();
+    },
+
+    async startWebUsbLiveView(onFrameBlob) {
+      if (!this.webUsb?.connected) return;
+      return this.webUsb.startLiveView(onFrameBlob);
+    },
+
+    async stopWebUsbLiveView() {
+      if (!this.webUsb) return;
+      return this.webUsb.stopLiveView();
+    },
+
     getLiveStreamUrl(port = "") {
-      const qs = port ? `port=${encodeURIComponent(port)}&` : "";
-      if (this.backend === "local-sqlite") return `./api/camera/live?${qs}t=${Date.now()}`;
-      if (this.bridgeConnected) return `${this.bridgeUrl}/api/camera/live?${qs}t=${Date.now()}`;
+      if (port === "webusb") return "";
+      if (this.backend === "vercel-postgres" && !this.bridgeConnected && this.webUsb?.connected) return "";
+      const params = [];
+      if (port) params.push(`port=${encodeURIComponent(port)}`);
+      if (this.backend === "vercel-postgres" && this.bridgeConnected && this.authToken) {
+        params.push(`token=${encodeURIComponent(this.authToken)}`);
+      }
+      params.push(`t=${Date.now()}`);
+      const qs = params.join("&");
+      if (this.backend === "local-sqlite") return `./api/camera/live?${qs}`;
+      if (this.bridgeConnected) return `${this.bridgeUrl}/api/camera/live?${qs}`;
       return "";
     },
 
     getEventStreamUrl() {
       if (this.backend === "local-sqlite") return "./api/events";
-      if (this.bridgeConnected) return `${this.bridgeUrl}/api/events`;
+      if (this.bridgeConnected) {
+        const qs = this.authToken ? `?token=${encodeURIComponent(this.authToken)}` : "";
+        return `${this.bridgeUrl}/api/events${qs}`;
+      }
       return "";
     },
 
@@ -525,28 +724,43 @@
       const dirHandle = await window.showDirectoryPicker({ mode: "read" });
       const seen = new Set();
       const exts = /\.(jpe?g|png)$/i;
-      for await (const [name, handle] of dirHandle.entries()) {
-        if (handle.kind === "file" && exts.test(name)) seen.add(name);
+
+      async function collectImageEntries(handle, prefix = "", depth = 0) {
+        const out = [];
+        for await (const [name, entry] of handle.entries()) {
+          const relPath = prefix ? `${prefix}/${name}` : name;
+          if (entry.kind === "file" && exts.test(name)) {
+            out.push([relPath, name, entry]);
+          } else if (entry.kind === "directory" && depth < 2) {
+            const nested = await collectImageEntries(entry, relPath, depth + 1);
+            out.push(...nested);
+          }
+        }
+        return out;
       }
+
+      const initialEntries = await collectImageEntries(dirHandle);
+      for (const [relPath] of initialEntries) {
+        seen.add(relPath);
+      }
+
       const watcher = { running: true, timer: null, busy: false };
       this._folderWatch = watcher;
       watcher.timer = setInterval(async () => {
         if (!watcher.running || watcher.busy) return;
         watcher.busy = true;
         try {
-          const candidates = [];
-          for await (const [name, handle] of dirHandle.entries()) {
-            if (handle.kind === "file" && exts.test(name) && !seen.has(name)) candidates.push([name, handle]);
-          }
+          const allEntries = await collectImageEntries(dirHandle);
+          const candidates = allEntries.filter(([relPath]) => !seen.has(relPath));
           candidates.sort((a, b) => a[0].localeCompare(b[0]));
-          for (const [name, handle] of candidates) {
+          for (const [relPath, name, handle] of candidates) {
             if (!watcher.running) break;
             const f1 = await handle.getFile();
             if (!f1 || f1.size <= 0) continue;
             await new Promise((r) => setTimeout(r, 180));
             const f2 = await handle.getFile();
             if (!f2 || f2.size <= 0 || f1.size !== f2.size) continue;
-            seen.add(name);
+            seen.add(relPath);
             await onNewImageBlob(f2, name, dirHandle.name);
           }
         } catch {

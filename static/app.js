@@ -33,6 +33,9 @@
     canonLiveActive: false,
     canonLivePort: "",
     canonLiveError: false,
+    webUsbLiveBlobUrl: "",
+    syncedBridgePhotoIds: new Set(),
+    webcamAutoPreferred: false,
     initialViewSet: false,
     tetherPollId: null,
     statusPollId: null,
@@ -286,7 +289,7 @@
     const dot = $("dot-camera");
     const label = $("label-camera");
     const rt = window.GradBoothRuntime;
-    const hasCanonSupport = rt.backend === "local-sqlite" || rt.bridgeConnected;
+    const hasCanonSupport = rt.backend === "local-sqlite" || rt.bridgeConnected || rt.webUsbSupported;
     const watchActive = rt.isFolderWatchRunning() || Boolean(cam.folder_watch_running);
 
     if (cam.tether_running) {
@@ -310,7 +313,9 @@
     } else {
       dot.className = "status-dot warn";
       label.textContent = hasCanonSupport
-        ? cam.gphoto2_installed ? "No Canon USB" : "Webcam / Upload"
+        ? rt.backend === "vercel-postgres"
+          ? "Connect Camera"
+          : cam.gphoto2_installed ? "No Canon USB" : "Webcam / Upload"
         : "Web Booth";
     }
 
@@ -334,7 +339,7 @@
         allOpt.textContent = `All Canon (${cameras.length}) tether`;
         sel.appendChild(allOpt);
       }
-    } else if (hasCanonSupport && cam.gphoto2_installed) {
+    } else if (hasCanonSupport) {
       const opt = document.createElement("option");
       opt.value = "canon";
       opt.textContent = "Canon USB";
@@ -355,19 +360,31 @@
       sel.value = prev;
     } else if (cameras.length > 0) {
       sel.value = `canon:${cameras[0].port}`;
-    } else if (!hasCanonSupport || !cam.gphoto2_installed) {
+    } else if (!hasCanonSupport) {
       sel.value = "webcam";
     } else {
       sel.value = sel.options[0].value;
     }
     state.sourceValue = sel.value;
 
+    const connectUsbBtn = $("btn-connect-usb");
+    if (connectUsbBtn) {
+      connectUsbBtn.classList.toggle(
+        "hidden",
+        !(rt.backend === "vercel-postgres" && !rt.bridgeConnected && rt.webUsbSupported && currentMode() === "canon" && cameras.length === 0)
+      );
+    }
+    const emptyCanonBtn = $("btn-empty-canon");
+    if (emptyCanonBtn) {
+      emptyCanonBtn.classList.toggle("hidden", !rt.webUsbSupported || cameras.length > 0);
+    }
+
     const tetherBtn = $("btn-toggle-tether");
     const isCanon = currentMode() === "canon";
     tetherBtn.classList.toggle("hidden", !isCanon || !hasCanonSupport);
     tetherBtn.classList.toggle("active", Boolean(cam.tether_running));
     setBtnLabel("btn-toggle-tether-label", "btn-toggle-tether", cam.tether_running ? "Stop tether" : "Tether");
-    tetherBtn.disabled = !cam.gphoto2_installed;
+    tetherBtn.disabled = !(cam.gphoto2_installed || cam.webusb_connected);
 
     const watchBtn = $("btn-watch-folder");
     if (watchBtn) {
@@ -379,7 +396,7 @@
     if (webDevSel) {
       webDevSel.classList.toggle(
         "hidden",
-        currentMode() !== "webcam" || state.webcamDevices.length <= 1
+        currentMode() !== "webcam" || state.webcamDevices.length < 1
       );
     }
 
@@ -389,7 +406,7 @@
       state.viewMode = "live";
     } else if (!state.initialViewSet && currentMode() === "webcam" && !state.webcamStream && state.activeTab === "capture" && state.boothStep === "shoot") {
       state.initialViewSet = true;
-      startWebcam();
+      startWebcam(state.webcamDeviceId, { isAuto: true });
     }
     renderActivePreview();
   }
@@ -400,6 +417,7 @@
     const btn = $("btn-capture");
     const countdownBtn = $("btn-countdown-cycle");
     const burstSel = $("select-burst");
+    const rt = window.GradBoothRuntime;
 
     if (state.burstRunning) {
       label.textContent = "Stop burst";
@@ -415,6 +433,9 @@
       countdownBtn.classList.add("hidden");
     } else if (state.sourceValue === "canon:all") {
       label.textContent = state.camera.tether_running ? "Tether active" : "Start dual tether";
+      countdownBtn.classList.add("hidden");
+    } else if (mode === "canon" && !state.camera.connected && rt.webUsbSupported && !state.camera.gphoto2_installed) {
+      label.textContent = "Connect Canon USB";
       countdownBtn.classList.add("hidden");
     } else {
       const burstCount = Number(burstSel.value || 1);
@@ -477,7 +498,24 @@
   function startCanonLive() {
     const port = currentCameraPort();
     const liveEl = $("canon-live-stream");
-    const streamUrl = window.GradBoothRuntime.getLiveStreamUrl(port);
+    const rt = window.GradBoothRuntime;
+
+    if (port === "webusb" || (rt.isWebUsbConnected() && !rt.bridgeConnected && rt.backend === "vercel-postgres")) {
+      if (state.canonLiveActive && state.canonLivePort === "webusb") return;
+      state.canonLiveError = false;
+      state.canonLiveActive = true;
+      state.canonLivePort = "webusb";
+      rt.startWebUsbLiveView((blob) => {
+        if (!state.canonLiveActive || state.canonLivePort !== "webusb") return;
+        const url = URL.createObjectURL(blob);
+        if (state.webUsbLiveBlobUrl) URL.revokeObjectURL(state.webUsbLiveBlobUrl);
+        state.webUsbLiveBlobUrl = url;
+        liveEl.src = url;
+      }).catch(() => {});
+      return;
+    }
+
+    const streamUrl = rt.getLiveStreamUrl(port);
     if (!streamUrl) return;
     if (state.canonLiveActive && state.canonLivePort === port && liveEl.getAttribute("src")) {
       return;
@@ -489,6 +527,14 @@
   }
 
   function stopCanonLive() {
+    const rt = window.GradBoothRuntime;
+    if (rt.isWebUsbConnected() || state.canonLivePort === "webusb") {
+      rt.stopWebUsbLiveView().catch(() => {});
+    }
+    if (state.webUsbLiveBlobUrl) {
+      URL.revokeObjectURL(state.webUsbLiveBlobUrl);
+      state.webUsbLiveBlobUrl = "";
+    }
     const liveEl = $("canon-live-stream");
     if (liveEl && liveEl.getAttribute("src")) {
       liveEl.removeAttribute("src");
@@ -497,34 +543,55 @@
     state.canonLivePort = "";
   }
 
-  async function refreshWebcamDeviceList() {
+  async function refreshWebcamDeviceList(activeStream = state.webcamStream, explicitDeviceId = false) {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videos = devices.filter((d) => d.kind === "videoinput");
       state.webcamDevices = videos;
       const sel = $("select-webcam-device");
-      if (!sel) return;
-      sel.innerHTML = "";
-      videos.forEach((dev, idx) => {
-        const opt = document.createElement("option");
-        opt.value = dev.deviceId;
-        opt.textContent = dev.label || `Camera ${idx + 1}`;
-        sel.appendChild(opt);
-      });
-      if (state.webcamDeviceId && videos.some((d) => d.deviceId === state.webcamDeviceId)) {
-        sel.value = state.webcamDeviceId;
-      } else if (videos.length > 0) {
-        state.webcamDeviceId = videos[0].deviceId;
-        sel.value = state.webcamDeviceId;
+      if (sel) {
+        sel.innerHTML = "";
+        videos.forEach((dev, idx) => {
+          const opt = document.createElement("option");
+          opt.value = dev.deviceId;
+          opt.textContent = dev.label || `Camera ${idx + 1}`;
+          sel.appendChild(opt);
+        });
+        const activeTrackId = activeStream?.getVideoTracks?.()?.[0]?.getSettings?.()?.deviceId || "";
+        if (activeTrackId && videos.some((d) => d.deviceId === activeTrackId)) {
+          state.webcamDeviceId = activeTrackId;
+          sel.value = activeTrackId;
+        } else if (state.webcamDeviceId && videos.some((d) => d.deviceId === state.webcamDeviceId)) {
+          sel.value = state.webcamDeviceId;
+        } else if (videos.length > 0) {
+          state.webcamDeviceId = videos[0].deviceId;
+          sel.value = state.webcamDeviceId;
+        }
+        sel.classList.toggle("hidden", currentMode() !== "webcam" || videos.length < 1);
       }
-      sel.classList.toggle("hidden", currentMode() !== "webcam" || videos.length <= 1);
+
+      if (!state.webcamAutoPreferred && !explicitDeviceId && activeStream && videos.length > 1) {
+        const activeTrackId = activeStream.getVideoTracks?.()?.[0]?.getSettings?.()?.deviceId || "";
+        const preferred = videos.find(
+          (d) =>
+            d.deviceId &&
+            d.deviceId !== activeTrackId &&
+            /canon|eos|cam\s*link|capture|hdmi|elgato|obs|usb\s*video/i.test(d.label || "")
+        );
+        if (preferred) {
+          state.webcamAutoPreferred = true;
+          state.webcamDeviceId = preferred.deviceId;
+          startWebcam(preferred.deviceId, { explicit: true });
+        }
+      }
     } catch {
       // ignore enumeration errors
     }
   }
 
-  async function startWebcam(deviceId = state.webcamDeviceId) {
+  async function startWebcam(deviceId = state.webcamDeviceId, options = {}) {
+    const { isAuto = false, explicit = false } = options;
     const errEl = $("webcam-error");
     errEl.classList.add("hidden");
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -534,20 +601,46 @@
     }
     try {
       if (state.webcamStream) stopWebcam();
-      const videoConstraint = deviceId
-        ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-        : { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: "user" };
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraint,
-        audio: false,
-      });
+      const attemptConstraints = [];
+      if (deviceId) {
+        attemptConstraints.push({ deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } });
+        attemptConstraints.push({ deviceId: { exact: deviceId } });
+      } else {
+        attemptConstraints.push({ width: { ideal: 1920 }, height: { ideal: 1080 } });
+      }
+      attemptConstraints.push(true);
+
+      let stream = null;
+      let lastErr = null;
+      for (const videoConstraint of attemptConstraints) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: false,
+          });
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (!/OverconstrainedError|NotFoundError|NotReadableError/i.test(err?.name || "")) {
+            throw err;
+          }
+        }
+      }
+      if (!stream) throw lastErr || new Error("Webcam unavailable");
+
       state.webcamStream = stream;
-      $("webcam-video").srcObject = stream;
+      const videoEl = $("webcam-video");
+      videoEl.srcObject = stream;
+      videoEl.play().catch(() => {});
       state.viewMode = "live";
-      await refreshWebcamDeviceList();
+      await refreshWebcamDeviceList(stream, explicit);
       renderDeviceStatus();
     } catch (err) {
-      errEl.textContent = `Webcam unavailable: ${err.message}`;
+      if (isAuto && window.GradBoothRuntime.webUsbSupported) {
+        errEl.textContent = "No webcam detected. Click 'Connect Canon USB', 'Watch folder', or 'Upload photos'.";
+      } else {
+        errEl.textContent = `Webcam unavailable: ${err.message}`;
+      }
       errEl.classList.remove("hidden");
     }
   }
@@ -625,6 +718,7 @@
       imgEl.classList.add("hidden");
       emptyEl.classList.add("hidden");
       togglesEl.classList.toggle("hidden", !photo);
+      if (videoEl.paused) videoEl.play().catch(() => {});
       $("preview-meta").textContent = "Live · Webcam";
     } else if (showCanonLive) {
       imgEl.classList.add("hidden");
@@ -849,6 +943,15 @@
     let res;
     if (mode === "webcam") {
       const video = $("webcam-video");
+      if (!state.webcamStream) {
+        await startWebcam(state.webcamDeviceId, { explicit: false });
+      }
+      if (state.webcamStream && !video.videoWidth) {
+        const waitDeadline = Date.now() + 1500;
+        while (!video.videoWidth && Date.now() < waitDeadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
       if (!state.webcamStream || !video.videoWidth) {
         throw new Error("Webcam is not ready");
       }
@@ -894,6 +997,10 @@
     const mode = currentMode();
     if (mode === "upload") {
       $("file-upload-input").click();
+      return;
+    }
+    if (mode === "canon" && !state.camera.connected && window.GradBoothRuntime.webUsbSupported && !state.camera.gphoto2_installed) {
+      await connectCanonUsb();
       return;
     }
     if (state.sourceValue === "canon:all") {
@@ -1583,8 +1690,17 @@
 
     $("select-webcam-device")?.addEventListener("change", (e) => {
       state.webcamDeviceId = e.target.value;
-      startWebcam(state.webcamDeviceId);
+      startWebcam(state.webcamDeviceId, { explicit: true });
     });
+
+    if (navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener("devicechange", () => {
+        refreshWebcamDeviceList(state.webcamStream, true);
+      });
+    }
+
+    $("btn-connect-usb")?.addEventListener("click", connectCanonUsb);
+    $("btn-empty-canon")?.addEventListener("click", connectCanonUsb);
 
     $("btn-watch-folder")?.addEventListener("click", async () => {
       try {
@@ -1903,6 +2019,80 @@
     });
   }
 
+  async function handleCameraShutterBlob(blob, label = "Canon USB") {
+    const session = await ensureActiveSession();
+    const res = await uploadPhotoBlobOrUrl(blob, session.id, label);
+    if (!res?.photo) return;
+
+    triggerShutterFlash();
+    state.activePhotoId = res.photo.id;
+    if (!state.activeSession.photos) state.activeSession.photos = [];
+    if (!state.activeSession.photos.some((p) => p.id === res.photo.id)) {
+      state.activeSession.photos.push(res.photo);
+      state.activeSession.photo_count = state.activeSession.photos.length;
+    }
+    renderStats(res.stats);
+    renderSessionHeader();
+    renderSessionStrip();
+
+    if (state.activeTab === "capture" && state.boothStep === "frame") {
+      renderPhotoPicker();
+    } else if (state.activeTab === "capture" && state.boothStep === "shoot" && !state.burstRunning) {
+      const previewEl = $("preview-image");
+      previewEl.src = res.photo.original_url;
+      previewEl.classList.remove("hidden");
+      $("canon-live-stream").classList.add("hidden");
+      $("webcam-video").classList.add("hidden");
+      $("preview-empty").classList.add("hidden");
+      if (state.shutterFlashTimer) clearTimeout(state.shutterFlashTimer);
+      state.shutterFlashTimer = setTimeout(() => {
+        state.shutterFlashTimer = null;
+        if (state.boothStep === "shoot" && state.viewMode === "live") {
+          renderActivePreview();
+        }
+      }, 900);
+    }
+    showToast(`Shot #${state.activeSession.photos.length} captured from ${label}`);
+  }
+
+  function onWebUsbDisconnect() {
+    stopCanonLive();
+    showToast("Canon USB disconnected");
+    loadStatus().catch(() => {});
+  }
+
+  async function connectCanonUsb() {
+    const rt = window.GradBoothRuntime;
+    const errEl = $("webcam-error");
+    errEl?.classList.add("hidden");
+    try {
+      if (rt.backend === "vercel-postgres" && !rt.bridgeConnected) {
+        const bridge = await rt.checkBridge();
+        if (bridge.connected) {
+          await loadStatus();
+          connectEventStream();
+          showToast("Local Canon bridge connected");
+          return;
+        }
+      }
+      await rt.connectWebUsb(handleCameraShutterBlob, onWebUsbDisconnect);
+      state.sourceValue = "canon:webusb";
+      state.viewMode = "live";
+      state.canonLiveError = false;
+      await loadStatus();
+      renderDeviceStatus();
+      showToast("Canon USB connected");
+    } catch (err) {
+      if (err?.name === "NotFoundError") return;
+      const msg = err?.message || "Could not connect Canon USB camera.";
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+      showToast(msg, "error");
+    }
+  }
+
   function activateSessionOnServer(sessionId) {
     if (!sessionId) return;
     api(`/api/sessions/${encodeURIComponent(sessionId)}/activate`, {
@@ -1928,6 +2118,19 @@
         return;
       }
       if (msg.type !== "photo_added" || !msg.photo) return;
+
+      const rt = window.GradBoothRuntime;
+      if (rt.backend === "vercel-postgres" && rt.bridgeConnected) {
+        if (state.syncedBridgePhotoIds.has(msg.photo.id)) return;
+        state.syncedBridgePhotoIds.add(msg.photo.id);
+        try {
+          const blob = await rt.fetchBridgePhotoBlob(msg.photo.original_url);
+          await handleCameraShutterBlob(blob, msg.photo.source || "Canon USB");
+        } catch (err) {
+          showToast(err.message || "Failed to sync camera shot", "error");
+        }
+        return;
+      }
 
       renderStats(msg.stats);
       if (!state.activeSession || (state.activeSession.id !== msg.session_id && (state.activeSession.photos || []).length === 0)) {
@@ -1981,6 +2184,7 @@
     $("team-login-screen")?.classList.add("hidden");
     $("app-shell")?.classList.remove("hidden");
     const rt = window.GradBoothRuntime;
+    rt.setWebUsbCallbacks(handleCameraShutterBlob, onWebUsbDisconnect);
     connectEventStream();
     await Promise.all([loadStatus(), loadGraduates(), loadSessions(false)]);
 

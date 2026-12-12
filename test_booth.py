@@ -484,8 +484,37 @@ def check_folder_watch_and_cors() -> None:
             with urllib.request.urlopen(_req(f"{base}/api/status")) as r:
                 assert r.headers.get("Access-Control-Allow-Origin") == "*"
 
+            # Verify /webusb-canon.js static serving and token auth flow for cross-origin bridge
+            with urllib.request.urlopen(f"{base}/webusb-canon.js") as r:
+                assert r.status == 200
+                ct = r.headers.get("Content-Type", "")
+                assert "javascript" in ct, ct
+                assert b"CanonWebUsbController" in r.read()
+
+            with urllib.request.urlopen(_req(f"{base}/api/auth/me", auth=False)) as r:
+                me_anon = json.loads(r.read())
+                assert me_anon["authenticated"] is False and "token" not in me_anon
+
+            with urllib.request.urlopen(_req(f"{base}/api/auth/me", auth=True)) as r:
+                me_authed = json.loads(r.read())
+                assert me_authed["authenticated"] is True and me_authed.get("token")
+                tok = me_authed["token"]
+
+            with urllib.request.urlopen(f"{base}/api/status?token={tok}") as r:
+                assert r.status == 200
+
             with urllib.request.urlopen(_req(f"{base}/api/sessions", {"student_name": "Folder Watch"}, method="POST")) as r:
                 sid = json.loads(r.read())["session"]["id"]
+
+            buf = io.BytesIO()
+            Image.new("RGB", (120, 90), (40, 80, 120)).save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+            with urllib.request.urlopen(_req(f"{base}/api/capture/upload", {"session_id": sid, "source": "upload", "image_data": f"data:image/png;base64,{b64}"}, method="POST")) as r:
+                up_res = json.loads(r.read())
+            orig_url = up_res["photo"]["original_url"]
+            _expect_401(_req(f"{base}{orig_url}", auth=False))
+            with urllib.request.urlopen(f"{base}{orig_url}?token={tok}") as r:
+                assert r.status == 200 and r.headers.get("Content-Type") == "image/png"
 
             received: list[dict] = []
 

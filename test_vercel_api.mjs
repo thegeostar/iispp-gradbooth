@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const apiHandler = require("./api/index.js");
+const webusb = require("./static/webusb-canon.js");
 
 class MockPool {
   constructor() {
@@ -221,12 +222,13 @@ async function run() {
   const base = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Unauthenticated /api/auth/me -> authenticated=false; /api/sessions -> 401
+    // 1. Unauthenticated /api/auth/me -> authenticated=false (no token); /api/sessions -> 401
     let r = await fetch(`${base}/api/auth/me`);
     assert.equal(r.status, 200);
     const me = await r.json();
     assert.equal(me.authenticated, false);
     assert.equal(me.backend, "vercel-postgres");
+    assert.equal(me.token, undefined);
 
     r = await fetch(`${base}/api/sessions`);
     assert.equal(r.status, 401);
@@ -247,6 +249,12 @@ async function run() {
     assert.equal(r.status, 200);
     const cookie = (r.headers.get("set-cookie") || "").split(";")[0];
     assert.ok(cookie.startsWith("gradbooth_team="), cookie);
+
+    r = await fetch(`${base}/api/auth/me`, { headers: { Cookie: cookie } });
+    assert.equal(r.status, 200);
+    const meAuthed = await r.json();
+    assert.equal(meAuthed.authenticated, true);
+    assert.ok(typeof meAuthed.token === "string" && meAuthed.token.length > 0);
 
     // 3. Create session, upload photo, save collage
     r = await fetch(`${base}/api/sessions`, {
@@ -327,6 +335,79 @@ async function run() {
       "import zipfile; z=zipfile.ZipFile('/tmp/vercel_export_check.zip'); assert z.testzip() is None; names=z.namelist(); assert 'manifest.csv' in names and any(n.startswith('originals/') and n.endswith('.png') for n in names) and any(n.startswith('collages/') and n.endswith('.png') for n in names)",
     ]);
     fs.unlinkSync("/tmp/vercel_export_check.zip");
+
+    // 7. WebUSB PTP protocol helpers unit tests
+    const cmdBytes = webusb.buildContainer(webusb.PTP_TYPE.CMD, webusb.PTP_OP.OPEN_SESSION, 7, [1]);
+    const parsedCmd = webusb.parseContainer(cmdBytes);
+    assert.equal(parsedCmd.type, webusb.PTP_TYPE.CMD);
+    assert.equal(parsedCmd.code, webusb.PTP_OP.OPEN_SESSION);
+    assert.equal(parsedCmd.txId, 7);
+    assert.deepEqual(parsedCmd.params, [1]);
+
+    const encodePtpString = (str) => {
+      const len = str.length + 1;
+      const out = new Uint8Array(1 + len * 2);
+      out[0] = len;
+      const dv = new DataView(out.buffer);
+      for (let i = 0; i < str.length; i += 1) dv.setUint16(1 + i * 2, str.charCodeAt(i), true);
+      return out;
+    };
+    const encodeU16Arr = (vals) => {
+      const out = new Uint8Array(4 + vals.length * 2);
+      const dv = new DataView(out.buffer);
+      dv.setUint32(0, vals.length, true);
+      vals.forEach((v, idx) => dv.setUint16(4 + idx * 2, v, true));
+      return out;
+    };
+    const devChunks = [
+      new Uint8Array([100, 0, 6, 0, 0, 0, 100, 0]),
+      encodePtpString(""),
+      new Uint8Array([0, 0]),
+      encodeU16Arr([0x1002, 0x9114, 0x9128]),
+      encodeU16Arr([]),
+      encodeU16Arr([]),
+      encodeU16Arr([]),
+      encodeU16Arr([]),
+      encodePtpString("Canon Inc."),
+      encodePtpString("Canon EOS M50"),
+      encodePtpString("1.0"),
+      encodePtpString("123456"),
+    ];
+    const devPayload = Buffer.concat(devChunks);
+    const devInfo = webusb.parseDeviceInfo(devPayload);
+    assert.equal(devInfo.model, "Canon EOS M50");
+    assert.equal(devInfo.label, "Canon M50");
+    assert.ok(devInfo.opsSupported.has(0x9114));
+
+    const makeRec = (size, code, fields) => {
+      const buf = Buffer.alloc(size);
+      buf.writeUInt32LE(size, 0);
+      buf.writeUInt32LE(code >>> 0, 4);
+      for (const [off, kind, val] of fields) {
+        if (kind === "u32") buf.writeUInt32LE(val >>> 0, off);
+        else if (kind === "u16") buf.writeUInt16LE(val & 0xffff, off);
+      }
+      return buf;
+    };
+    const evBuf = Buffer.concat([
+      makeRec(36, 0xc181, [[8, "u32", 0x1111], [12, "u32", 0x2222], [16, "u16", 0x3801], [28, "u32", 4096]]),
+      makeRec(28, 0xc186, [[8, "u32", 0x3333], [12, "u16", 0x3801], [20, "u32", 8192]]),
+      makeRec(36, 0xc1a7, [[8, "u32", 0x4444], [12, "u32", 0x5555], [16, "u16", 0x3801], [28, "u32", 1234]]),
+      makeRec(28, 0xc1a9, [[8, "u32", 0x6666], [12, "u16", 0x3801], [20, "u32", 9999]]),
+    ]);
+    const evs = webusb.parseEosEvents(evBuf);
+    assert.equal(evs.length, 4);
+    assert.deepEqual(evs.map((e) => [e.code, e.kind, e.handle, e.format, e.size]), [
+      [0xc181, "card", 0x1111, 0x3801, 4096],
+      [0xc186, "host", 0x3333, 0x3801, 8192],
+      [0xc1a7, "card", 0x4444, 0x3801, 1234],
+      [0xc1a9, "host", 0x6666, 0x3801, 9999],
+    ]);
+
+    const oiBuf = Buffer.alloc(16);
+    oiBuf.writeUInt16LE(0x3801, 4);
+    oiBuf.writeUInt32LE(54321, 8);
+    assert.deepEqual(webusb.parseObjectInfo(oiBuf), { format: 0x3801, size: 54321 });
 
     console.log("OK: all Vercel Postgres API, 123456 auth, passwordless share, QR, and ZIP tests passed");
   } finally {

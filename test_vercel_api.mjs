@@ -409,6 +409,10 @@ async function run() {
     oiBuf.writeUInt32LE(54321, 8);
     assert.deepEqual(webusb.parseObjectInfo(oiBuf), { format: 0x3801, size: 54321 });
 
+    const claimMsg = webusb.formatClaimError({ name: "SecurityError", message: "Access denied." });
+    assert.notEqual(claimMsg, "Access denied.");
+    assert.ok(claimMsg.length > 40, claimMsg);
+
     console.log("OK: all Vercel Postgres API, 123456 auth, passwordless share, QR, and ZIP tests passed");
   } finally {
     server.close();

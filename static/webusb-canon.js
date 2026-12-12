@@ -263,28 +263,33 @@
 
   function formatClaimError(err) {
     const msg = String(err?.message || err || "");
+    const name = String(err?.name || "");
     const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
     const isWin = /Windows/i.test(ua);
     const isMac = /Macintosh|Mac OS/i.test(ua);
 
-    if (/claim|access|busy|security|protected|unable to claim/i.test(msg)) {
+    if (
+      name === "SecurityError" ||
+      name === "NetworkError" ||
+      /claim|access|denied|busy|security|protected|unable to claim/i.test(msg)
+    ) {
       if (isWin) {
         return (
-          "Windows is holding the Canon USB driver (WPD). Quickest options on Windows: " +
-          "1) Install Canon EOS Webcam Utility and select 'Webcam', " +
-          "2) Use Canon EOS Utility + 'Watch folder' in GradBooth, or " +
-          "3) Switch the camera USB driver to WinUSB with Zadig for direct WebUSB."
+          "Windows is holding the Canon USB driver (WPD), causing 'Access denied'. To fix: " +
+          "(1) Replace the camera driver with WinUSB using Zadig (zadig.akeo.ie -> Options -> List All Devices -> Canon camera -> WinUSB -> Replace Driver, then replug USB), OR " +
+          "(2) Install Canon EOS Webcam Utility and select 'Webcam', OR " +
+          "(3) Use Canon EOS Utility + 'Watch folder'."
         );
       }
       if (isMac) {
         return (
           "macOS Photos / Image Capture (PTPCamera) is holding the Canon camera. " +
-          "Close Photos / Image Capture and retry, or run Start_Photo_Booth.command."
+          "Close Photos / Image Capture or run 'killall PTPCamera' and retry, or run Start_Photo_Booth.command."
         );
       }
       return (
-        "Linux file manager / gvfs is holding the Canon camera. " +
-        "Click Eject/Unmount on the camera in your file manager and retry, or run python3 app.py."
+        "Linux is blocking WebUSB access (gvfs mount or udev permissions). " +
+        "Unmount the camera ('gio mount -s gphoto2') and add udev rule SUBSYSTEM==\"usb\", ATTR{idVendor}==\"04a9\", MODE=\"0666\" in /etc/udev/rules.d/99-canon-webusb.rules, or run python3 app.py as the local bridge."
       );
     }
     return msg || "Could not connect to Canon USB camera.";
@@ -457,15 +462,21 @@
       this.device = device;
       this.txId = 1;
       try {
-        if (!device.opened) await device.open();
-        if (!device.configuration) {
-          const cfgVal = device.configurations?.[0]?.configurationValue ?? 1;
-          await device.selectConfiguration(cfgVal);
+        try {
+          if (!device.opened) await device.open();
+          if (!device.configuration) {
+            const cfgVal = device.configurations?.[0]?.configurationValue ?? 1;
+            await device.selectConfiguration(cfgVal);
+          }
+        } catch (err) {
+          throw new Error(formatClaimError(err));
         }
 
         let foundIface = null;
+        let foundAlt = null;
         let foundEpIn = null;
         let foundEpOut = null;
+        let foundIsPtp = false;
         const ifaces = device.configuration?.interfaces || [];
         for (const iface of ifaces) {
           for (const alt of iface.alternates || []) {
@@ -478,15 +489,17 @@
             if (!epIn || !epOut) continue;
             if (alt.interfaceClass === 6 || !foundIface) {
               foundIface = iface;
+              foundAlt = alt;
               foundEpIn = epIn;
               foundEpOut = epOut;
-              if (alt.interfaceClass === 6) break;
+              foundIsPtp = alt.interfaceClass === 6;
+              if (foundIsPtp) break;
             }
           }
-          if (foundIface && (foundIface.alternate?.interfaceClass === 6)) break;
+          if (foundIsPtp) break;
         }
 
-        if (!foundIface || !foundEpIn || !foundEpOut) {
+        if (!foundIface || !foundAlt || !foundEpIn || !foundEpOut) {
           throw new Error("No PTP camera interface found on this USB device.");
         }
 
@@ -496,6 +509,9 @@
 
         try {
           await device.claimInterface(this.ifaceNumber);
+          if (foundIface.alternate?.alternateSetting !== foundAlt.alternateSetting) {
+            await device.selectAlternateInterface(this.ifaceNumber, foundAlt.alternateSetting);
+          }
         } catch (err) {
           throw new Error(formatClaimError(err));
         }

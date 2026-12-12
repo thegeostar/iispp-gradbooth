@@ -426,6 +426,7 @@
     dbConfigured: true,
     authToken: "",
     bridgeConnected: false,
+    _bridgeFailCount: 0,
     bridgeUrl: localStorage.getItem("gradbooth_bridge_url") || "http://127.0.0.1:8000",
     webUsbSupported: Boolean(window.CanonWebUSB?.isSupported?.()),
     webUsb: window.CanonWebUSB ? new window.CanonWebUSB.CanonWebUsbController() : null,
@@ -483,13 +484,14 @@
       for (const candidate of candidates) {
         try {
           const ctrl = new AbortController();
-          const t = setTimeout(() => ctrl.abort(), 1100);
+          const t = setTimeout(() => ctrl.abort(), 2500);
           const res = await fetch(`${candidate}/api/auth/me`, { credentials: "include", signal: ctrl.signal });
           clearTimeout(t);
           if (res.ok) {
             const data = await res.json();
             if (data.backend === "local-sqlite") {
               this.bridgeConnected = true;
+              this._bridgeFailCount = 0;
               this.bridgeUrl = candidate;
               localStorage.setItem("gradbooth_bridge_url", candidate);
               return { connected: true, url: candidate };
@@ -534,6 +536,7 @@
                 headers: this.bridgeHeaders(),
               });
               if (bridgeData?.camera) {
+                this._bridgeFailCount = 0;
                 const bridgeCams = (bridgeData.camera.cameras || []).map((c) => ({
                   ...c,
                   transport: "bridge",
@@ -541,7 +544,10 @@
                 data.camera = { ...bridgeData.camera, cameras: bridgeCams };
               }
             } catch (err) {
-              if (!err.status) this.bridgeConnected = false;
+              if (!err.status) {
+                this._bridgeFailCount += 1;
+                if (this._bridgeFailCount >= 2) this.bridgeConnected = false;
+              }
             }
           }
           if (!this.bridgeConnected && this.webUsb?.connected) {

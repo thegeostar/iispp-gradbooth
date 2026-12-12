@@ -5,7 +5,7 @@ set "GB_BAT=%~f0"
 echo Starting IISPP GradBooth Windows Canon Camera Bridge (No Install)...
 echo Keep this window open while using GradBooth in Microsoft Edge.
 echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:GB_BAT,[Text.Encoding]::UTF8); $m='#__PS_'+'START__'; $i=$c.IndexOf($m); if($i -lt 0){throw 'Script marker not found'}; iex $c.Substring($i+$m.Length)"
+powershell -MTA -NoProfile -ExecutionPolicy Bypass -Command "$c=[IO.File]::ReadAllText($env:GB_BAT,[Text.Encoding]::UTF8); $m='#__PS_'+'START__'; $i=$c.IndexOf($m); if($i -lt 0){throw 'Script marker not found'}; iex $c.Substring($i+$m.Length)"
 if errorlevel 1 (
   echo.
   echo Bridge exited with an error.
@@ -17,10 +17,12 @@ $ErrorActionPreference = "Stop"
 
 $cs = @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -302,16 +304,28 @@ namespace GradBoothWindowsBridge
         private string _label = "Canon USB";
         private bool _connected = false;
         private bool _isCanon = false;
+        private volatile bool _mtpOk = false;
+        private string _lastLog = "";
         private volatile bool _tetherRunning = false;
         private volatile bool _capturing = false;
         private int _liveClients = 0;
 
         public bool Connected { get { return _connected; } }
+        public bool MtpOk { get { return _mtpOk; } }
         public string Model { get { return _model; } }
         public string Label { get { return _label; } }
         public bool TetherRunning { get { return _tetherRunning; } set { _tetherRunning = value; } }
         public bool Capturing { get { return _capturing; } }
         public bool LiveRunning { get { return _connected && _liveClients > 0; } }
+
+        private void LogOnce(string msg)
+        {
+            if (msg != _lastLog)
+            {
+                _lastLog = msg;
+                Console.WriteLine("[WPD] " + msg);
+            }
+        }
 
         private static string ShortLabel(string model)
         {
@@ -829,6 +843,7 @@ namespace GradBoothWindowsBridge
             _connected = false;
             _deviceId = "";
             _isCanon = false;
+            _mtpOk = false;
         }
 
         public bool EnsureConnected()
@@ -876,6 +891,7 @@ namespace GradBoothWindowsBridge
                         int hr = dev.Open(candidate, client);
                         if (hr < 0)
                         {
+                            LogOnce("Open failed for " + candidate + " HR=0x" + hr.ToString("X8"));
                             Marshal.ReleaseComObject(dev);
                             continue;
                         }
@@ -885,13 +901,16 @@ namespace GradBoothWindowsBridge
                         _model = !string.IsNullOrEmpty(bestName) ? bestName : "Canon EOS";
                         _label = ShortLabel(_model);
                         _isCanon = true;
+                        _mtpOk = false;
 
                         try
                         {
                             MtpResponse rm = ExecuteNoDataRaw(0x9114, new uint[] { 1 });
                             _isCanon = (rm.Code == 0x2001 || candidate.ToLowerInvariant().Contains("04a9") || _model.ToLowerInvariant().Contains("canon"));
-                            if (_isCanon)
+                            if (rm.Code == 0x2001)
                             {
+                                _mtpOk = true;
+                                LogOnce("Canon MTP remote mode active on " + _label);
                                 ExecuteNoDataRaw(0x9115, new uint[] { 1 });
                                 uint[] dests = new uint[] { 0x06, 0x04, 0x02 };
                                 for (int d = 0; d < dests.Length; d++)
@@ -901,17 +920,22 @@ namespace GradBoothWindowsBridge
                                 ExecuteReadRaw(0x9116, new uint[0]);
                                 ExecuteReadRaw(0x9116, new uint[0]);
                             }
+                            else
+                            {
+                                LogOnce("Canon MTP 0x9114 returned 0x" + rm.Code.ToString("X4") + "; using DCIM shutter fallback.");
+                            }
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            // continue even if optional remote init returns busy
+                            LogOnce("Canon MTP init failed (" + ex.Message + "); using DCIM shutter fallback.");
                         }
 
                         _connected = true;
                         return true;
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        LogOnce("Device connect error: " + ex.Message);
                         try { Marshal.ReleaseComObject(dev); } catch { }
                     }
                     finally
@@ -929,7 +953,7 @@ namespace GradBoothWindowsBridge
             {
                 if (!_connected && !EnsureConnected()) return false;
                 _liveClients++;
-                if (_liveClients == 1 && _isCanon)
+                if (_liveClients == 1 && _isCanon && _mtpOk)
                 {
                     try
                     {
@@ -939,7 +963,10 @@ namespace GradBoothWindowsBridge
                             SetEosPropRaw(0xD1B0, 0x02);
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        LogOnce("Live view enable failed: " + ex.Message);
+                    }
                 }
                 return true;
             }
@@ -950,7 +977,7 @@ namespace GradBoothWindowsBridge
             lock (_usbLock)
             {
                 if (_liveClients > 0) _liveClients--;
-                if (_liveClients == 0 && _connected && _isCanon)
+                if (_liveClients == 0 && _connected && _isCanon && _mtpOk)
                 {
                     try { SetEosPropRaw(0xD1B0, 0x00); } catch { }
                 }
@@ -959,17 +986,23 @@ namespace GradBoothWindowsBridge
 
         public byte[] GetLiveViewFrame()
         {
-            if (_capturing) return null;
+            if (_capturing || !_mtpOk) return null;
             lock (_usbLock)
             {
-                if (!_connected || _capturing) return null;
+                if (!_connected || _capturing || !_mtpOk) return null;
                 try
                 {
                     MtpResponse r = ExecuteReadRaw(0x9153, new uint[] { 0x00100000 });
-                    return r.Code == 0x2001 && IsJpeg(r.Data) ? r.Data : null;
+                    if (r.Code != 0x2001)
+                    {
+                        LogOnce("Live view 0x9153 returned 0x" + r.Code.ToString("X4"));
+                        return null;
+                    }
+                    return IsJpeg(r.Data) ? r.Data : null;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    LogOnce("Live view error: " + ex.Message);
                     return null;
                 }
             }
@@ -977,16 +1010,17 @@ namespace GradBoothWindowsBridge
 
         public List<byte[]> PollShutterPhotos()
         {
-            if (!_connected || _capturing) return new List<byte[]>();
+            if (!_connected || _capturing || !_mtpOk) return new List<byte[]>();
             lock (_usbLock)
             {
-                if (!_connected || _capturing) return new List<byte[]>();
+                if (!_connected || _capturing || !_mtpOk) return new List<byte[]>();
                 try
                 {
                     return PollEventsRaw();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    LogOnce("Event poll 0x9116 failed: " + ex.Message);
                     return new List<byte[]>();
                 }
             }
@@ -1088,6 +1122,8 @@ namespace GradBoothWindowsBridge
         private readonly Queue<string> _photoOrder = new Queue<string>();
         private readonly object _sseLock = new object();
         private readonly List<Queue<string>> _sseClients = new List<Queue<string>>();
+        private readonly HashSet<string> _shellSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _shellSeeded = false;
         private readonly TcpListener _listener;
         private volatile bool _stopping = false;
         private int _seq = 0;
@@ -1159,16 +1195,162 @@ namespace GradBoothWindowsBridge
                     }
                     if (_camera.Connected && !_camera.Capturing)
                     {
-                        List<byte[]> shots = _camera.PollShutterPhotos();
-                        for (int i = 0; i < shots.Count; i++)
+                        if (_camera.MtpOk)
                         {
-                            CachedPhoto saved = StorePhoto(shots[i], _camera.TetherRunning ? _camera.Label + " (Tether)" : _camera.Label);
-                            BroadcastSse(saved);
+                            List<byte[]> shots = _camera.PollShutterPhotos();
+                            for (int i = 0; i < shots.Count; i++)
+                            {
+                                CachedPhoto saved = StorePhoto(shots[i], _camera.TetherRunning ? _camera.Label + " (Tether)" : _camera.Label);
+                                BroadcastSse(saved);
+                            }
+                        }
+                        else if (tick % 4 == 0)
+                        {
+                            ScanShellDcimFallback();
                         }
                     }
                 }
                 catch { }
                 Thread.Sleep(350);
+            }
+        }
+
+        // ponytail: Shell.Application fallback copies via temp dir; replace with IPortableDeviceContent stream if high burst rate needed
+        private void ScanShellDcimFallback()
+        {
+            Thread sta = new Thread(delegate()
+            {
+                try
+                {
+                    Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                    if (shellType == null) return;
+                    object shell = Activator.CreateInstance(shellType);
+                    try
+                    {
+                        object ns17 = shellType.InvokeMember("NameSpace", BindingFlags.InvokeMethod, null, shell, new object[] { 17 });
+                        if (ns17 == null) return;
+                        object rootItems = ns17.GetType().InvokeMember("Items", BindingFlags.InvokeMethod, null, ns17, null);
+                        if (rootItems == null) return;
+
+                        object camFolder = null;
+                        foreach (object item in (IEnumerable)rootItems)
+                        {
+                            string nm = Convert.ToString(item.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, item, null)) ?? "";
+                            string pth = Convert.ToString(item.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, item, null)) ?? "";
+                            string low = (nm + " " + pth).ToLowerInvariant();
+                            if (low.Contains("canon") || low.Contains("eos"))
+                            {
+                                camFolder = item.GetType().InvokeMember("GetFolder", BindingFlags.GetProperty, null, item, null);
+                                break;
+                            }
+                        }
+                        if (camFolder == null) return;
+
+                        object dcimFolder = FindSubFolder(camFolder, "DCIM", 2);
+                        if (dcimFolder == null) return;
+
+                        List<object[]> jpegItems = new List<object[]>();
+                        CollectShellJpegs(dcimFolder, "", jpegItems);
+
+                        if (!_shellSeeded)
+                        {
+                            for (int i = 0; i < jpegItems.Count; i++)
+                            {
+                                _shellSeen.Add((string)jpegItems[i][0]);
+                            }
+                            _shellSeeded = true;
+                            return;
+                        }
+
+                        string tempDir = Path.Combine(Path.GetTempPath(), "gradbooth_wpd_in");
+                        Directory.CreateDirectory(tempDir);
+                        object tempNs = shellType.InvokeMember("NameSpace", BindingFlags.InvokeMethod, null, shell, new object[] { tempDir });
+                        if (tempNs == null) return;
+
+                        for (int i = 0; i < jpegItems.Count; i++)
+                        {
+                            string key = (string)jpegItems[i][0];
+                            string fileName = (string)jpegItems[i][1];
+                            object fileItem = jpegItems[i][2];
+                            if (_shellSeen.Contains(key)) continue;
+
+                            string localPath = Path.Combine(tempDir, fileName);
+                            try { if (File.Exists(localPath)) File.Delete(localPath); } catch { }
+                            tempNs.GetType().InvokeMember("CopyHere", BindingFlags.InvokeMethod, null, tempNs, new object[] { fileItem, 4 | 16 | 1024 });
+
+                            byte[] imgBytes = null;
+                            long prevLen = -1;
+                            for (int w = 0; w < 20; w++)
+                            {
+                                Thread.Sleep(200);
+                                if (!File.Exists(localPath)) continue;
+                                long len = new FileInfo(localPath).Length;
+                                if (len > 0 && len == prevLen)
+                                {
+                                    imgBytes = File.ReadAllBytes(localPath);
+                                    break;
+                                }
+                                prevLen = len;
+                            }
+                            try { if (File.Exists(localPath)) File.Delete(localPath); } catch { }
+                            _shellSeen.Add(key);
+                            if (imgBytes != null && imgBytes.Length >= 4 && imgBytes[0] == 0xFF && imgBytes[1] == 0xD8)
+                            {
+                                CachedPhoto saved = StorePhoto(imgBytes, _camera.Label);
+                                BroadcastSse(saved);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        try { Marshal.ReleaseComObject(shell); } catch { }
+                    }
+                }
+                catch { }
+            });
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.IsBackground = true;
+            sta.Start();
+            sta.Join(8000);
+        }
+
+        private static object FindSubFolder(object folder, string targetName, int depth)
+        {
+            if (folder == null || depth < 0) return null;
+            object items = folder.GetType().InvokeMember("Items", BindingFlags.InvokeMethod, null, folder, null);
+            if (items == null) return null;
+            foreach (object item in (IEnumerable)items)
+            {
+                bool isFolder = Convert.ToBoolean(item.GetType().InvokeMember("IsFolder", BindingFlags.GetProperty, null, item, null));
+                if (!isFolder) continue;
+                string nm = Convert.ToString(item.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, item, null)) ?? "";
+                object sub = item.GetType().InvokeMember("GetFolder", BindingFlags.GetProperty, null, item, null);
+                if (string.Equals(nm, targetName, StringComparison.OrdinalIgnoreCase)) return sub;
+                object deeper = FindSubFolder(sub, targetName, depth - 1);
+                if (deeper != null) return deeper;
+            }
+            return null;
+        }
+
+        private static void CollectShellJpegs(object folder, string prefix, List<object[]> output)
+        {
+            if (folder == null) return;
+            object items = folder.GetType().InvokeMember("Items", BindingFlags.InvokeMethod, null, folder, null);
+            if (items == null) return;
+            foreach (object item in (IEnumerable)items)
+            {
+                bool isFolder = Convert.ToBoolean(item.GetType().InvokeMember("IsFolder", BindingFlags.GetProperty, null, item, null));
+                string nm = Convert.ToString(item.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, item, null)) ?? "";
+                string rel = string.IsNullOrEmpty(prefix) ? nm : (prefix + "/" + nm);
+                if (isFolder)
+                {
+                    object sub = item.GetType().InvokeMember("GetFolder", BindingFlags.GetProperty, null, item, null);
+                    CollectShellJpegs(sub, rel, output);
+                }
+                else if (nm.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || nm.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
+                {
+                    output.Add(new object[] { rel, nm, item });
+                }
             }
         }
 
@@ -1405,6 +1587,19 @@ namespace GradBoothWindowsBridge
                     }
                     try
                     {
+                        byte[] firstFrame = null;
+                        for (int tries = 0; tries < 25 && !_stopping && client.Connected; tries++)
+                        {
+                            firstFrame = _camera.GetLiveViewFrame();
+                            if (firstFrame != null && firstFrame.Length > 0) break;
+                            Thread.Sleep(100);
+                        }
+                        if (firstFrame == null || firstFrame.Length == 0)
+                        {
+                            WriteJson(ns, 503, "Service Unavailable", "{\"error\":\"Canon live view unavailable over WPD. Physical shutter still works.\"}", origin);
+                            return;
+                        }
+
                         string hdr = "HTTP/1.1 200 OK\r\n" +
                                      CorsHeaders(origin) +
                                      "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
@@ -1414,9 +1609,12 @@ namespace GradBoothWindowsBridge
                         byte[] hb = Encoding.ASCII.GetBytes(hdr);
                         ns.Write(hb, 0, hb.Length);
                         ns.Flush();
+
+                        byte[] pending = firstFrame;
                         while (!_stopping && client.Connected)
                         {
-                            byte[] frame = _camera.GetLiveViewFrame();
+                            byte[] frame = pending ?? _camera.GetLiveViewFrame();
+                            pending = null;
                             if (frame != null && frame.Length > 0)
                             {
                                 string fh = "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + frame.Length + "\r\n\r\n";

@@ -127,7 +127,7 @@ namespace GradBoothWindowsBridge
 
         public uint ToUInt32()
         {
-            if (vt == VT_UI4) return unchecked((uint)p1.ToInt64());
+            if (vt == VT_UI4 || vt == 10 || vt == 3) return unchecked((uint)p1.ToInt64());
             if (vt == VT_UI8) return unchecked((uint)ToUInt64());
             return 0;
         }
@@ -506,9 +506,9 @@ namespace GradBoothWindowsBridge
                 SetVal(req, WpdKeys.MTP_EXT_OPERATION_PARAMS, PROPVARIANT.FromUnknown(col));
 
                 int hr = _device.SendCommand(0, req, out res);
-                if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                 int cmdHr = unchecked((int)GetUInt32(res, WpdKeys.WPD_PROPERTY_COMMON_HRESULT, 0));
-                if (cmdHr < 0) Marshal.ThrowExceptionForHRESULT(cmdHr);
+                if (cmdHr < 0) Marshal.ThrowExceptionForHR(cmdHr);
                 uint rc = GetUInt32(res, WpdKeys.MTP_EXT_RESPONSE_CODE, 0x2001);
                 return new MtpResponse { Code = rc };
             }
@@ -534,9 +534,9 @@ namespace GradBoothWindowsBridge
                 SetVal(req, WpdKeys.MTP_EXT_OPERATION_PARAMS, PROPVARIANT.FromUnknown(col));
 
                 int hr = _device.SendCommand(0, req, out res);
-                if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                 int cmdHr = unchecked((int)GetUInt32(res, WpdKeys.WPD_PROPERTY_COMMON_HRESULT, 0));
-                if (cmdHr < 0) Marshal.ThrowExceptionForHRESULT(cmdHr);
+                if (cmdHr < 0) Marshal.ThrowExceptionForHR(cmdHr);
 
                 ctx = GetString(res, WpdKeys.MTP_EXT_TRANSFER_CONTEXT);
                 if (string.IsNullOrEmpty(ctx))
@@ -566,11 +566,12 @@ namespace GradBoothWindowsBridge
                         SetVal(readReq, WpdKeys.WPD_PROPERTY_COMMON_COMMAND_ID, PROPVARIANT.FromUInt32(WpdKeys.CMD_READ_DATA));
                         SetVal(readReq, WpdKeys.MTP_EXT_TRANSFER_CONTEXT, PROPVARIANT.FromString(ctx));
                         SetVal(readReq, WpdKeys.MTP_EXT_NUM_BYTES_TO_READ, PROPVARIANT.FromUInt32(toRead));
+                        SetVal(readReq, WpdKeys.MTP_EXT_TRANSFER_DATA, PROPVARIANT.FromBytes(new byte[toRead]));
 
                         hr = _device.SendCommand(0, readReq, out readRes);
-                        if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                         cmdHr = unchecked((int)GetUInt32(readRes, WpdKeys.WPD_PROPERTY_COMMON_HRESULT, 0));
-                        if (cmdHr < 0) Marshal.ThrowExceptionForHRESULT(cmdHr);
+                        if (cmdHr < 0) Marshal.ThrowExceptionForHR(cmdHr);
 
                         byte[] chunk = GetBytes(readRes, WpdKeys.MTP_EXT_TRANSFER_DATA);
                         uint actual = GetUInt32(readRes, WpdKeys.MTP_EXT_NUM_BYTES_READ, (uint)chunk.Length);
@@ -621,9 +622,9 @@ namespace GradBoothWindowsBridge
                 SetVal(req, WpdKeys.MTP_EXT_TRANSFER_TOTAL_DATA_SIZE, PROPVARIANT.FromUInt64((ulong)data.Length));
 
                 int hr = _device.SendCommand(0, req, out res);
-                if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                 int cmdHr = unchecked((int)GetUInt32(res, WpdKeys.WPD_PROPERTY_COMMON_HRESULT, 0));
-                if (cmdHr < 0) Marshal.ThrowExceptionForHRESULT(cmdHr);
+                if (cmdHr < 0) Marshal.ThrowExceptionForHR(cmdHr);
 
                 ctx = GetString(res, WpdKeys.MTP_EXT_TRANSFER_CONTEXT);
                 if (string.IsNullOrEmpty(ctx))
@@ -652,9 +653,9 @@ namespace GradBoothWindowsBridge
                         SetVal(writeReq, WpdKeys.MTP_EXT_TRANSFER_DATA, PROPVARIANT.FromBytes(chunk));
 
                         hr = _device.SendCommand(0, writeReq, out writeRes);
-                        if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                        if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                         cmdHr = unchecked((int)GetUInt32(writeRes, WpdKeys.WPD_PROPERTY_COMMON_HRESULT, 0));
-                        if (cmdHr < 0) Marshal.ThrowExceptionForHRESULT(cmdHr);
+                        if (cmdHr < 0) Marshal.ThrowExceptionForHR(cmdHr);
 
                         uint written = GetUInt32(writeRes, WpdKeys.MTP_EXT_NUM_BYTES_WRITTEN, (uint)len);
                         offset += written > 0 ? (int)written : len;
@@ -692,7 +693,7 @@ namespace GradBoothWindowsBridge
                 SetVal(endReq, WpdKeys.WPD_PROPERTY_COMMON_COMMAND_ID, PROPVARIANT.FromUInt32(WpdKeys.CMD_END_DATA_TRANSFER));
                 SetVal(endReq, WpdKeys.MTP_EXT_TRANSFER_CONTEXT, PROPVARIANT.FromString(ctx));
                 int hr = _device.SendCommand(0, endReq, out endRes);
-                if (hr < 0) Marshal.ThrowExceptionForHRESULT(hr);
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
                 return GetUInt32(endRes, WpdKeys.MTP_EXT_RESPONSE_CODE, 0x2001);
             }
             finally
@@ -1100,7 +1101,14 @@ namespace GradBoothWindowsBridge
         public void Start()
         {
             _listener.Start();
-            _camera.EnsureConnected();
+            try
+            {
+                _camera.EnsureConnected();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Camera scan warning: " + ex.Message);
+            }
             _watcherThread = new Thread(WatcherLoop) { IsBackground = true };
             _watcherThread.Start();
 

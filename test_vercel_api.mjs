@@ -413,6 +413,20 @@ async function run() {
     assert.notEqual(claimMsg, "Access denied.");
     assert.ok(claimMsg.length > 40, claimMsg);
 
+    const batText = fs.readFileSync("./static/GradBooth_Windows_Camera.bat", "utf8");
+    assert.ok(batText.includes("\r\n"), "GradBooth_Windows_Camera.bat must use CRLF line endings");
+    assert.ok(!batText.replaceAll("\r\n", "").includes("\n"), "GradBooth_Windows_Camera.bat must not contain bare LF");
+    for (const expected of [
+      "4d545058-1a2e-4106-a357-771e0819fc56",
+      "a1567595-4c2f-4574-a6fa-ecef917b9a40",
+      "625e2df8-6392-4cf0-9ad1-3cfa5f17775c",
+      "6848f6f2-3155-4f86-b6f5-263eeeab3143",
+      "89b2e422-4f1b-4316-bcef-a44afea83eb3",
+      "TcpListener",
+    ]) {
+      assert.ok(batText.includes(expected), `Missing ${expected} in GradBooth_Windows_Camera.bat`);
+    }
+
     console.log("OK: all Vercel Postgres API, 123456 auth, passwordless share, QR, and ZIP tests passed");
   } finally {
     server.close();

@@ -40,6 +40,7 @@
     tetherPollId: null,
     statusPollId: null,
     syncPollId: null,
+    bridgePollId: null,
     lastSessionsSig: "",
     capturing: false,
     burstRunning: false,
@@ -49,6 +50,7 @@
     shutterFlashTimer: null,
   };
 
+  const IS_WINDOWS = /Windows/i.test(navigator.userAgent || "");
   const $ = (id) => document.getElementById(id);
 
   function debounce(fn, ms) {
@@ -104,6 +106,10 @@
     if (state.syncPollId) {
       clearInterval(state.syncPollId);
       state.syncPollId = null;
+    }
+    if (state.bridgePollId) {
+      clearInterval(state.bridgePollId);
+      state.bridgePollId = null;
     }
     $("app-shell")?.classList.add("hidden");
     $("team-login-screen")?.classList.remove("hidden");
@@ -372,6 +378,20 @@
       connectUsbBtn.classList.toggle(
         "hidden",
         !(rt.backend === "vercel-postgres" && !rt.bridgeConnected && rt.webUsbSupported && currentMode() === "canon" && cameras.length === 0)
+      );
+    }
+    const dockWinBridgeBtn = $("btn-dock-win-bridge");
+    if (dockWinBridgeBtn) {
+      dockWinBridgeBtn.classList.toggle(
+        "hidden",
+        !(IS_WINDOWS && rt.backend === "vercel-postgres" && !rt.bridgeConnected && currentMode() === "canon" && cameras.length === 0)
+      );
+    }
+    const emptyWinBridgeBtn = $("btn-empty-win-bridge");
+    if (emptyWinBridgeBtn) {
+      emptyWinBridgeBtn.classList.toggle(
+        "hidden",
+        !(IS_WINDOWS && rt.backend === "vercel-postgres" && !rt.bridgeConnected && cameras.length === 0)
       );
     }
     const emptyCanonBtn = $("btn-empty-canon");
@@ -2201,6 +2221,19 @@
       state.syncPollId = setInterval(() => {
         if (!state.capturing) loadSessions(true);
       }, 5000);
+    }
+
+    if (rt.backend === "vercel-postgres" && !state.bridgePollId) {
+      state.bridgePollId = setInterval(async () => {
+        if (rt.bridgeConnected || rt.isWebUsbConnected() || state.capturing) return;
+        const res = await rt.checkBridge();
+        if (res.connected) {
+          $("webcam-error")?.classList.add("hidden");
+          await loadStatus();
+          connectEventStream();
+          showToast("Canon camera bridge connected");
+        }
+      }, 3000);
     }
 
     const latest = state.sessions[0];

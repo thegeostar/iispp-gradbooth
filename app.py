@@ -644,7 +644,7 @@ def make_handler(state: AppState) -> type[BaseHTTPRequestHandler]:
             if path == "/" or path == "/index.html":
                 self._serve_static("index.html")
                 return
-            if path in {"/styles.css", "/app.js", "/standalone.js", "/webusb-canon.js", "/qrcode.js", "/iispp-logo.png"}:
+            if path in {"/styles.css", "/app.js", "/standalone.js", "/webusb-canon.js", "/GradBooth_Windows_Camera.bat", "/qrcode.js", "/iispp-logo.png"}:
                 self._serve_static(path.lstrip("/"))
                 return
             if path == "/favicon.ico":

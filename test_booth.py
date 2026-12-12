@@ -484,12 +484,16 @@ def check_folder_watch_and_cors() -> None:
             with urllib.request.urlopen(_req(f"{base}/api/status")) as r:
                 assert r.headers.get("Access-Control-Allow-Origin") == "*"
 
-            # Verify /webusb-canon.js static serving and token auth flow for cross-origin bridge
+            # Verify /webusb-canon.js and /GradBooth_Windows_Camera.bat static serving and token auth flow
             with urllib.request.urlopen(f"{base}/webusb-canon.js") as r:
                 assert r.status == 200
                 ct = r.headers.get("Content-Type", "")
                 assert "javascript" in ct, ct
                 assert b"CanonWebUsbController" in r.read()
+
+            with urllib.request.urlopen(f"{base}/GradBooth_Windows_Camera.bat") as r:
+                assert r.status == 200
+                assert b"#__PS_START__" in r.read()
 
             with urllib.request.urlopen(_req(f"{base}/api/auth/me", auth=False)) as r:
                 me_anon = json.loads(r.read())

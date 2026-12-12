@@ -275,10 +275,10 @@
     ) {
       if (isWin) {
         return (
-          "Windows is holding the Canon USB driver (WPD), causing 'Access denied'. To fix: " +
-          "(1) Replace the camera driver with WinUSB using Zadig (zadig.akeo.ie -> Options -> List All Devices -> Canon camera -> WinUSB -> Replace Driver, then replug USB), OR " +
-          "(2) Install Canon EOS Webcam Utility and select 'Webcam', OR " +
-          "(3) Use Canon EOS Utility + 'Watch folder'."
+          "Windows is holding the Canon USB driver (WPD), causing 'Access denied'. " +
+          "Click 'Windows Camera Bridge (No Install)' to download and double-click GradBooth_Windows_Camera.bat " +
+          "(connects automatically in Edge with zero installs), OR use Canon EOS Webcam Utility ('Webcam'), " +
+          "OR Canon EOS Utility + 'Watch folder', OR Zadig WinUSB."
         );
       }
       if (isMac) {

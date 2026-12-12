@@ -134,6 +134,7 @@
                 <p class="empty-title">Ready for next session</p>
                 <p id="canon-hint-text" class="empty-hint">Connect Canon M50 or 77D over USB, or switch to Webcam / Watch folder / Drag &amp; drop</p>
                 <div class="empty-actions">
+                  <a id="btn-empty-win-bridge" class="btn-stage-ghost hidden" href="./GradBooth_Windows_Camera.bat" download="GradBooth_Windows_Camera.bat">Windows Camera Bridge (No Install)</a>
                   <button id="btn-empty-canon" class="btn-stage-ghost" type="button">Connect Canon USB</button>
                   <button id="btn-empty-webcam" class="btn-stage-ghost" type="button">Start webcam</button>
                   <button id="btn-empty-upload" class="btn-stage-ghost" type="button">Upload photos</button>
@@ -168,6 +169,7 @@
                   <option value="upload">Upload photo</option>
                 </select>
                 <select id="select-webcam-device" class="control-select control-select-sm hidden" aria-label="Select webcam"></select>
+                <a id="btn-dock-win-bridge" class="btn btn-secondary btn-sm hidden" href="./GradBooth_Windows_Camera.bat" download="GradBooth_Windows_Camera.bat" title="Download zero-install Windows Canon camera bridge (works with built-in Windows WPD)">Windows Bridge</a>
                 <button id="btn-connect-usb" class="btn btn-secondary btn-sm hidden" type="button" title="Connect Canon camera over USB directly in Chrome/Edge">Connect USB</button>
                 <button id="btn-toggle-tether" class="btn btn-secondary btn-sm" type="button" title="Auto-capture when pressing camera shutter">
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
@@ -433,10 +435,11 @@
         <details class="setup-guide">
           <summary>Canon camera setup (Windows, macOS, Linux)</summary>
           <div class="setup-guide-body">
-            <p><strong>1. Direct Canon USB in Chrome / Edge:</strong> Plug in your Canon camera via USB, select <strong>Canon USB</strong>, and click <strong>Connect Canon USB</strong>. Close Apple Photos / Image Capture (macOS) or Canon EOS Utility first so the browser can claim USB.</p>
-            <p><strong>2. Canon EOS Webcam Utility / USB Capture Card:</strong> Install Canon EOS Webcam Utility (or plug in an HDMI capture card), then select <strong>Webcam</strong> in the source selector.</p>
-            <p><strong>3. Physical shutter auto-import (EOS Utility + Watch folder):</strong> Open Canon EOS Utility to save shots to a folder, then click <strong>Watch folder</strong> in the Booth bar (automatically scans date subfolders).</p>
-            <p><strong>4. Local Canon USB bridge (optional):</strong> If running <code>Start_Photo_Booth</code> on this laptop, connect below:</p>
+            <p><strong>1. Windows + Edge (Zero-Install):</strong> <a href="./GradBooth_Windows_Camera.bat" download="GradBooth_Windows_Camera.bat">Download GradBooth_Windows_Camera.bat</a> and double-click it. It uses built-in Windows PowerShell + WPD (no Python, no drivers, no admin rights) and auto-connects to Edge.</p>
+            <p><strong>2. Direct Canon USB in Chrome / Edge (macOS / Linux / WinUSB):</strong> Plug in your Canon camera via USB, select <strong>Canon USB</strong>, and click <strong>Connect Canon USB</strong>. Close Apple Photos / Image Capture (macOS) first.</p>
+            <p><strong>3. Canon EOS Webcam Utility / USB Capture Card:</strong> Install Canon EOS Webcam Utility (or plug in an HDMI capture card), then select <strong>Webcam</strong> in the source selector.</p>
+            <p><strong>4. Physical shutter auto-import (EOS Utility + Watch folder):</strong> Open Canon EOS Utility to save shots to a folder, then click <strong>Watch folder</strong> in the Booth bar (automatically scans date subfolders).</p>
+            <p><strong>5. Local Python bridge (optional):</strong> If running <code>Start_Photo_Booth</code> on this laptop, connect below:</p>
             <div class="bridge-row">
               <input id="set-bridge-url" type="url" value="http://127.0.0.1:8000" placeholder="http://127.0.0.1:8000" />
               <button id="btn-check-bridge" class="btn btn-secondary btn-sm" type="button">Check bridge</button>
